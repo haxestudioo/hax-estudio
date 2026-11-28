@@ -80,7 +80,7 @@ export async function mount(panel,{packages=[],preview=false}={}){
  }
  function bank(){
   return note('Banco Inter Empresas — somente consulta. Identificação por codigoSolicitacao da cobrança V3. O status RECEBIDO, código, valor nominal e recebido e data devem coincidir para lançamento automático. Divergências exigem revisão manual.')+
-  '<div class="admin-box"><h3>Banco Inter</h3><p>'+e(inter.configured?'Credenciais configuradas (conexão ainda precisa ser validada).':'Aguardando configuração das credenciais no Netlify.')+'</p><p>'+e(inter.automatic?'Consulta periódica habilitada em produção.':'Consulta periódica desativada.')+'</p>'+button('sync-inter','Consultar boletos vinculados')+note('Para vincular, acesse Financeiro → Parcelas. A data usada é a data de situação informada pela API, que pode divergir da data efetiva de crédito no extrato. Não emite boletos nem movimenta dinheiro.')+'</div>';
+  '<div class="admin-box"><h3>Banco Inter</h3><p>'+e(inter.configured?'Credenciais configuradas (conexão ainda precisa ser validada).':'Aguardando configuração das credenciais no Netlify.')+'</p><p>'+e(inter.automatic?'Verificação diária de segurança habilitada (06h, Brasília).':'Verificação diária desativada.')+'</p><p>'+e(inter.webhookConfigured?'Chave do webhook configurada. Cadastro no Inter e teste ainda necessários.':'Webhook aguardando chave e cadastro no Inter.')+'</p>'+button('sync-inter','Consultar boletos vinculados')+note('Para vincular, acesse Financeiro → Parcelas. A data usada é a data de situação informada pela API, que pode divergir da data efetiva de crédito no extrato. Não emite boletos nem movimenta dinheiro.')+'</div>';
  }
  function teamPayments(){
   const rows=freelancerPayments(d,month),sum=k=>rows.reduce((s,x)=>s+x[k],0);
@@ -139,7 +139,7 @@ export async function mount(panel,{packages=[],preview=false}={}){
    else if(action==='sync-inter'){
     if(preview)throw Error('Consulta bancária indisponível na demonstração.');
     if(!inter.configured)throw Error('Configure as credenciais da API Inter no Netlify.');
-    busy=true;try{const r=await fetch('/api/inter-sync',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}),result=await r.json();if(!r.ok)throw Error(result.error);await load();render();message(result.checked+' consultados · '+result.received+' baixas · '+result.review+' para revisão · '+result.failed+' falhas.');}finally{busy=false;}
+    busy=true;try{const r=await fetch('/api/inter-sync',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}),result=await r.json();if(!r.ok)throw Error(result.error);await load();render();message(result.checked+' consultados · '+result.received+' baixas · '+result.review+' para revisão · '+result.failed+' falhas · '+(result.remaining||0)+' ainda não consultados.');}finally{busy=false;}
    }
    else if(action==='link-inter'){
     const [cid,pid]=id.split('|'),next=structuredClone(d),p=next.contracts.find(c=>c.id===cid).installments.find(p=>p.id===pid);
