@@ -58,3 +58,15 @@ export function occupiedDates(d,month){
  return Object.fromEntries(Object.entries(counts).filter(([,n])=>n>=d.settings.capacity).map(([day])=>[day,'busy']));
 }
 export function teamConflict(d,c){return d.contracts.filter(x=>x.id!==c.id&&booked(x)&&booked(c)&&x.eventDate+'T'+x.start<c.endDate+'T'+c.end&&c.eventDate+'T'+c.start<x.endDate+'T'+x.end&&x.team.some(t=>c.team.some(u=>u.id===t.id)));}
+
+export function contractSummary(d,c){
+ const expenses=d.expenses.filter(x=>x.contractId===c.id),sum=rows=>rows.reduce((s,x)=>s+x.amount,0);
+ const assigned=new Set(c.team.map(t=>t.id));
+ const teamBudget=c.team.reduce((s,t)=>s+Math.max(t.rate,sum(expenses.filter(x=>x.category==='freelancer'&&x.freelancerId===t.id))),0)+sum(expenses.filter(x=>x.category==='freelancer'&&!assigned.has(x.freelancerId)));
+ const direct=teamBudget+sum(expenses.filter(x=>!['freelancer','salary','adobe','traffic','das','hosting','fixed','fees'].includes(x.category)));
+ const received=sum(d.receipts.filter(x=>x.contractId===c.id)),paid=sum(expenses.filter(x=>x.paidOn));
+ const salary=Math.round(d.settings.salary/d.settings.monthlyContracts),fixed=Math.round(d.settings.fixed/d.settings.monthlyContracts);
+ const base=direct+salary+fixed, reserve=Math.round(c.amount*d.settings.reserve/100),provision=Math.round(c.amount*d.settings.provision/100),result=c.amount-base-reserve-provision;
+ const targetPrice=Math.ceil(base/(1-(d.settings.reserve+d.settings.provision+d.settings.profit)/100));
+ return {direct,teamBudget,received,paid,salary,fixed,reserve,provision,result,targetPrice,cash:received-paid};
+}

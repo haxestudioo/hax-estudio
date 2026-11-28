@@ -167,3 +167,5 @@ dialog{padding:0;border:1px solid var(--line);background:var(--paper);color:var(
 @media(prefers-reduced-motion:reduce){.service-option:hover,.plan-choice:hover{transform:none}}
 @media(max-width:700px){.campaign-heading h2{font-size:29px;line-height:1.03;max-width:183px}.campaign-heading .promo-brand{margin-bottom:18px}.campaign-heading .wedding-rings{display:none}.campaign-dialog .promo-content h3{font-size:30px}}
 @media(max-width:360px){.plan-choice{padding:11px 9px}.plan-choice strong{font-size:20px}.plan-choice-tag{font-size:6px}}
+
+.promo-countdown{display:block;font-weight:600;font-size:.78rem;letter-spacing:.055em;padding:.65rem .9rem;margin:.6rem auto 1rem;text-align:center;border:1px solid currentColor;border-radius:3px;max-width:max-content;font-variant-numeric:tabular-nums}.hero-copy .promo-countdown{color:#fff;background:#23291d55}.promo-content .promo-countdown{color:var(--ink);background:var(--soft)}

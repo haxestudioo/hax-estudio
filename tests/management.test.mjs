@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict} from '../public/admin/management-model.js';
+import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict,contractSummary} from '../public/admin/management-model.js';
 test('parcelas preservam centavos e vencimento no último dia do mês',()=>{
  const p=schedule(10001,3,'2027-01-31','boleto');
  assert.deepEqual(p.map(x=>x.due),['2027-01-31','2027-02-28','2027-03-31']);
@@ -13,6 +13,7 @@ test('venda, recebimento parcial, despesas e capacidade não se confundem',()=>{
  d.contracts.push(c);d.receipts.push({id:'r',contractId:'a',installmentId:'p',date:'2026-12-01',amount:100000,notes:''});
  d.expenses.push({id:'e',description:'Diária',category:'freelancer',amount:60000,due:'2027-01-01',paidOn:'',contractId:'a',freelancerId:'f'});
  validateManagement(d);
+ const margin=contractSummary(d,c);assert.equal(margin.teamBudget,60000);assert.equal(margin.received,100000);assert.equal(margin.paid,0);
  assert.equal(monthSummary(d,'2026-11','2026-12-02').sold,249000);
  const m=monthSummary(d,'2026-12','2026-12-02');
  assert.equal(m.income,100000);assert.equal(m.out,0);assert.equal(m.receivable,149000);assert.equal(m.reserve,10000);

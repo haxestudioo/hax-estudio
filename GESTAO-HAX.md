@@ -7,3 +7,5 @@ Branch isolada; não mesclar antes de verificar o build e testar em ambiente pri
 - Calendário do site incorpora datas lotadas da gestão; Google Agenda permanece somente leitura, com o bloqueio diário já existente. Configure a capacidade antes de atender eventos simultâneos.
 - Black termina em 30/11/2026 no horário de Brasília; desmarque Campanha ativa para desligar antes. Romance continua participante, mas a promoção de 30% fica abaixo do piso de negociação planejado. Não estendida aos combos. Revise antes de publicar.
 - Teste: npm ci; npm test. Validar login, salvamento e recuperação, concorrência, exportação, calendário, dados isolados de produção, preços e expiração. Sem deploy de produção nesta etapa.
+
+- Precificação: simulador com diária, quantidade de profissionais, rateio mensal, custos diretos e margens por contrato; registre todas as despesas para obter uma projeção útil.
