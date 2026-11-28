@@ -1,7 +1,7 @@
 import https from 'node:https';
 import {timingSafeEqual} from 'node:crypto';
 import {env} from './security.mjs';
-import {booked,paidFor,validDate,validateManagement} from '../../public/admin/management-model.js';
+import {financiallyActive,activeInstallments,paidFor,validDate,validateManagement} from '../../public/admin/management-model.js';
 import {readManagement,writeManagement} from '../functions/management.mjs';
 const host='cdpj.partners.bancointer.com.br';
 export const configuredInter=()=>!!(env('INTER_CLIENT_ID')&&env('INTER_CLIENT_SECRET')&&env('INTER_CERT_BASE64')&&env('INTER_KEY_BASE64'));
@@ -62,7 +62,7 @@ export function webhookCodes(body){
 }
 export function pendingInter(data,{codes=null}={}){
  const allowed=codes===null?null:new Set(codes.map(x=>x.toLowerCase()));
- return data.contracts.filter(booked).flatMap(c=>c.installments.filter(p=>p.interCode&&paidFor(data,c.id,p.id)<p.amount&&(!allowed||allowed.has(p.interCode.toLowerCase()))).map(p=>({c,p}))).sort((a,b)=>(a.p.interCheckedAt||'').localeCompare(b.p.interCheckedAt||''));
+ return data.contracts.filter(financiallyActive).flatMap(c=>activeInstallments(c).filter(p=>p.interCode&&paidFor(data,c.id,p.id)<p.amount&&(!allowed||allowed.has(p.interCode.toLowerCase()))).map(p=>({c,p}))).sort((a,b)=>(a.p.interCheckedAt||'').localeCompare(b.p.interCheckedAt||''));
 }
 export async function reconcileInter(storage,{lookup=lookupInter,limit=40,codes=null,budgetMs=12000,parallel=4,clock=Date.now}={}){
  const started=clock(),{data,revision}=await readManagement(storage),next=structuredClone(data);
