@@ -11,7 +11,7 @@ const cash=(v,min=0)=>Number.isSafeInteger(v)&&v>=min&&v<=10000000000;
 const list=(v,n=5000)=>Array.isArray(v)&&v.length<=n;
 export function validateManagement(d){
  ok(d&&d.version===1&&d.settings,'Gestão inválida.');
- const s=d.settings;if(s.settlementDays===undefined)s.settlementDays=0;ok(Number.isInteger(s.settlementDays)&&s.settlementDays>=0&&s.settlementDays<=30,'Prazo de quitação inválido.');
+ const s=d.settings;if(s.fees!==undefined)validateFeeSettings(feeSettings(d));if(s.settlementDays===undefined)s.settlementDays=0;ok(Number.isInteger(s.settlementDays)&&s.settlementDays>=0&&s.settlementDays<=30,'Prazo de quitação inválido.');
  for(const k of ['salary','fixed'])ok(cash(s[k]),'Meta financeira inválida.');
  ok(Number.isSafeInteger(s.openingBalance)&&Math.abs(s.openingBalance)<=10000000000,'Saldo inicial inválido.');
  for(const k of ['monthlyContracts','capacity'])ok(Number.isInteger(s[k])&&s[k]>=1&&s[k]<=100,'Capacidade inválida.');
@@ -28,6 +28,8 @@ export function validateManagement(d){
  for(const x of d.freelancers)ok(str(x.name,160)&&x.name.trim()&&str(x.role,120)&&str(x.phone,80)&&cash(x.rate)&&str(x.notes,4000),'Freelancer inválido.');
  for(const x of d.contracts){
   ok(clients.has(x.clientId)&&str(x.plan,200)&&x.plan.trim()&&cash(x.amount,x.status==='cancelled'?0:1)&&validDate(x.signedOn)&&validBooking(x)&&str(x.location,500)&&str(x.notes,8000)&&['lead','awaiting_entry','awaiting_review','confirmed','completed','cancelled'].includes(x.status),'Contrato inválido: confira cliente, valor, datas e horários.');
+  if(x.services!==undefined)ok(list(x.services,30)&&x.services.length>=1&&x.services.every(v=>str(v.name,200)&&v.name.trim()&&cash(v.amount)&&(!v.catalog||str(v.catalog,100))), 'Serviços inválidos.');
+  if(x.services?.length&&!x.amendment&&!x.cancellation)ok(x.services.reduce((a,v)=>a+v.amount,0)===x.amount,'Os serviços devem somar o valor do contrato.');
   if(x.origin!==undefined)ok(Object.hasOwn(origins,x.origin),'Origem inválida.');if(x.originNote!==undefined)ok(str(x.originNote,200),'Origem inválida.');if(x.quoteOn)ok(validDate(x.quoteOn),'Data do orçamento inválida.');if(x.closedOn)ok(validDate(x.closedOn),'Data de fechamento inválida.');
   ok(list(x.team,100)&&new Set(x.team.map(t=>t.id)).size===x.team.length&&x.team.every(t=>people.has(t.id)&&cash(t.rate)),'Equipe inválida.');
   ok(list(x.installments,120)&&(x.installments.length||x.status==='cancelled')&&new Set(x.installments.map(p=>p.id)).size===x.installments.length&&x.installments.every(p=>id(p.id)&&validDate(p.due)&&cash(p.amount,1)&&['boleto','pix','cartao','dinheiro','transferencia','outro'].includes(p.method))&&x.installments.filter(p=>!p.retired).reduce((a,p)=>a+p.amount,0)===x.amount,'As parcelas devem somar o valor do contrato.');
@@ -41,6 +43,7 @@ export function validateManagement(d){
  for(const x of d.expenses)ok(Object.hasOwn(categories,x.category)&&str(x.description,500)&&x.description.trim()&&cash(x.amount,1)&&validDate(x.due)&&(!x.paidOn||validDate(x.paidOn))&&(!x.contractId||contracts.has(x.contractId))&&(!x.freelancerId||people.has(x.freelancerId)),'Despesa inválida.');
  for(const x of d.expenses){if(x.center!==undefined)ok(Object.hasOwn(centers,x.center),'Centro inválido.');if(x.paymentMethod!==undefined)ok(str(x.paymentMethod,80),'Forma inválida.');if(x.reference!==undefined)ok(str(x.reference,500),'Referência inválida.');}
  for(const x of [...d.receipts,...d.expenses,...d.otherIncome])if(x.voidedOn)ok(validDate(x.voidedOn)&&(!x.date||x.voidedOn>=x.date)&&(!x.paidOn||x.voidedOn>=x.paidOn),'Estorno inválido.');
+ for(const x of [...d.receipts,...d.otherIncome]){if(x.fee!==undefined){const f=x.fee;ok(f&&Object.hasOwn(feeChannels,f.channel)&&Number.isInteger(f.parts)&&f.parts>=1&&f.parts<=18&&(f.amount===null||cash(f.amount)&&f.amount<=x.amount)&&['estimate','manual','bank'].includes(f.source)&&str(f.note,500),'Taxa financeira inválida.');}if(x.feeRefunded!==undefined)ok(typeof x.feeRefunded==='boolean'&&(!x.feeRefunded||!!x.voidedOn&&!!x.fee),'Estorno de tarifa inválido.');}
  const sums=new Map();
  for(const x of d.receipts){const p=contracts.get(x.contractId)?.installments.find(p=>p.id===x.installmentId);ok(p&&cash(x.amount,1)&&validDate(x.date)&&str(x.notes,500)&&(!x.source||['manual','inter'].includes(x.source))&&(!x.method||paymentMethods.includes(x.method))&&(x.source!=='inter'||!x.method||x.method==='boleto')&&(!x.reference||str(x.reference,500)),'Recebimento inválido.');const key=x.contractId+'/'+x.installmentId;const sum=(sums.get(key)||0)+(x.voidedOn?0:x.amount);ok(sum<=p.amount,'Recebimentos acima do valor da parcela.');sums.set(key,sum);}
  return d;
@@ -55,7 +58,7 @@ export function paidFor(d,c,p){return d.receipts.filter(r=>!r.voidedOn&&r.contra
 export function monthSummary(d,month,today){
  const sum=(a,key='amount')=>a.reduce((s,x)=>s+x[key],0), inMonth=v=>v&&v.slice(0,7)===month;
  const net=(rows,dateKey,predicate=()=>true)=>sum(rows.filter(x=>predicate(x)&&inMonth(x[dateKey])))-sum(rows.filter(x=>predicate(x)&&x[dateKey]&&inMonth(x.voidedOn)));
- const serviceIncome=net(d.receipts,'date'),otherIncome=net(d.otherIncome||[],'date'),income=serviceIncome+otherIncome,out=net(d.expenses,'paidOn'),salary=net(d.expenses,'paidOn',x=>x.category==='salary'),operating=out-salary;
+ const serviceIncome=net(d.receipts,'date'),otherIncome=net(d.otherIncome||[],'date'),income=serviceIncome+otherIncome,linkedFees=feeMovements(d),fees=net(linkedFees,'date')+net(d.expenses,'paidOn',x=>x.category==='fees'),out=net(d.expenses,'paidOn')+net(linkedFees,'date'),salary=net(d.expenses,'paidOn',x=>x.category==='salary'),operating=out-salary,operatingExpenses=out-fees-salary,netIncome=income-fees,unknownFees=[...d.receipts,...(d.otherIncome||[])].filter(x=>inMonth(x.date)&&x.fee?.amount===null).length;
  const sold=sum(d.contracts.filter(x=>booked(x)&&inMonth(x.closedOn||x.signedOn)));
  const all=d.contracts.filter(financiallyActive).flatMap(c=>activeInstallments(c).map(p=>({...p,contractId:c.id,remaining:p.amount-paidFor(d,c.id,p.id)})));
  const pending=all.filter(x=>x.remaining>0),receivable=sum(pending,'remaining'),due=sum(pending.filter(x=>inMonth(x.due)),'remaining'),overdue=sum(pending.filter(x=>x.due<today),'remaining');
@@ -64,9 +67,9 @@ export function monthSummary(d,month,today){
  const fixedPaid=net(d.expenses,'paidOn',x=>['adobe','traffic','das','hosting','fixed'].includes(x.category));
  const fixedGap=Math.max(0,d.settings.fixed-fixedPaid);
  const cumulative=(rows,key)=>sum(rows.filter(x=>x[key]&&x[key]<=today))-sum(rows.filter(x=>x[key]&&x.voidedOn&&x.voidedOn<=today));
- const cashBalance=d.settings.openingBalance+cumulative(d.receipts,'date')+cumulative(d.otherIncome||[],'date')-cumulative(d.expenses,'paidOn');
+ const cashBalance=d.settings.openingBalance+cumulative(d.receipts,'date')+cumulative(d.otherIncome||[],'date')-cumulative(d.expenses,'paidOn')-cumulative(linkedFees,'date');
  const teamBudget=d.contracts.filter(x=>booked(x)&&inMonth(serviceDate(x))).reduce((s,x)=>s+sum(x.team,'rate'),0);
- return {income,serviceIncome,otherIncome,sold,out,salary,operating,cashResult:income-out,operatingResult:income-operating,receivable,due,overdue,payable,totalPayable,reserve,provision,salaryGap,fixedGap,available:income-out-reserve-provision-salaryGap-fixedGap,cashBalance,teamBudget,byCategory:Object.fromEntries(Object.keys(categories).map(k=>[k,net(d.expenses,'paidOn',x=>x.category===k)]))};
+ return {income,serviceIncome,otherIncome,sold,out,salary,operating,operatingExpenses,fees,netIncome,unknownFees,cashResult:income-out,operatingResult:income-operating,receivable,due,overdue,payable,totalPayable,reserve,provision,salaryGap,fixedGap,available:income-out-reserve-provision-salaryGap-fixedGap,cashBalance,teamBudget,byCategory:Object.fromEntries(Object.keys(categories).map(k=>[k,net(d.expenses,'paidOn',x=>x.category===k)+(k==='fees'?net(linkedFees,'date'):0)]))};
 }
 export function occupiedDates(d,month){return Object.fromEntries(Object.entries(availabilityIndex(d)).filter(([day,status])=>day.startsWith(month+'-')&&status==='busy'));}
 export function teamConflict(d,c){const span=bookingInterval(c);if(!span||!booked(c))return [];return d.contracts.filter(x=>x.id!==c.id&&booked(x)&&overlap(span,bookingInterval(x))&&x.team.some(t=>c.team.some(u=>u.id===t.id)));}
@@ -75,8 +78,9 @@ export function contractSummary(d,c){
  const expenses=d.expenses.filter(x=>!x.voidedOn&&x.contractId===c.id),sum=rows=>rows.reduce((s,x)=>s+x.amount,0);
  const assigned=new Set(c.team.map(t=>t.id));
  const teamBudget=c.team.reduce((s,t)=>s+Math.max(t.rate,sum(expenses.filter(x=>x.category==='freelancer'&&x.freelancerId===t.id))),0)+sum(expenses.filter(x=>x.category==='freelancer'&&!assigned.has(x.freelancerId)));
- const direct=teamBudget+sum(expenses.filter(x=>!['freelancer','salary','adobe','traffic','das','hosting','fixed','fees'].includes(x.category)));
- const received=sum(d.receipts.filter(x=>!x.voidedOn&&x.contractId===c.id)),paid=sum(expenses.filter(x=>x.paidOn));
+ const financialFees=sum(expenses.filter(x=>x.category==='fees'))+feeMovements(d).filter(x=>x.contractId===c.id&&!x.voidedOn).reduce((s,x)=>s+x.amount,0);
+ const direct=teamBudget+financialFees+sum(expenses.filter(x=>!['freelancer','salary','adobe','traffic','das','hosting','fixed','fees'].includes(x.category)));
+ const received=sum(d.receipts.filter(x=>!x.voidedOn&&x.contractId===c.id)),paid=sum(expenses.filter(x=>x.paidOn))+feeMovements(d).filter(x=>x.contractId===c.id&&!x.voidedOn).reduce((s,x)=>s+x.amount,0);
  const salary=Math.round(d.settings.salary/d.settings.monthlyContracts),fixed=Math.round(d.settings.fixed/d.settings.monthlyContracts);
  const base=direct+salary+fixed, reserve=Math.round(c.amount*d.settings.reserve/100),provision=Math.round(c.amount*d.settings.provision/100),result=c.amount-base-reserve-provision;
  const targetPrice=Math.ceil(base/(1-(d.settings.reserve+d.settings.provision+d.settings.profit)/100));
@@ -92,7 +96,7 @@ export function freelancerPayments(d,month){
  })).filter(x=>serviceDate(x.c).slice(0,7)===month||x.remaining>0||x.expenses.some(e=>e.paidOn?.slice(0,7)===month));
 }
 
-export const centers={photo:'Fotografia',video:'Filmagem',story:'Storymaker',combo:'Fotografia + filmagem',other:'Outros serviços',general:'Geral / não alocado'};
+export const centers={photo:'Fotografia',video:'Filmagem',story:'Storymaker',combo:'Fotografia + filmagem',other:'Outros serviços',hax:'HAX Fotos',general:'Geral / não alocado'};
 export const stages={waiting:'Aguardando início / evento',editing:'Em edição',approval:'Aguardando aprovação',delivered:'Entregue'};
 export const centerFor=c=>c?.center||(/story/i.test(c?.plan||'')?'story':['romance','eternidade'].includes(c?.catalog)?'photo':['harmonia','legado'].includes(c?.catalog)?'combo':['highlights','essencial','promessa'].includes(c?.catalog)?'video':'general');
 export function syncTeamExpenses(d,uid,today){
@@ -125,6 +129,7 @@ export function centerSummary(d,month){
  for(const x of d.receipts){const r=rows[centerFor(contract(x.contractId))];if(inMonth(x.date))r.income+=x.amount;if(inMonth(x.voidedOn))r.income-=x.amount;}
  for(const x of d.otherIncome||[]){const r=rows[x.center];if(inMonth(x.date))r.income+=x.amount;if(inMonth(x.voidedOn))r.income-=x.amount;}
  for(const x of d.expenses){const r=rows[x.center||centerFor(contract(x.contractId))];if(inMonth(x.paidOn))r.out+=x.amount;if(x.paidOn&&inMonth(x.voidedOn))r.out-=x.amount;}
+ for(const x of feeMovements(d)){const r=rows[x.center||centerFor(contract(x.contractId))];if(inMonth(x.date))r.out+=x.amount;if(inMonth(x.voidedOn))r.out-=x.amount;}
  return Object.values(rows).map(r=>({...r,result:r.income-r.out}));
 }
 export function availabilityIndex(d){
@@ -177,10 +182,9 @@ export function validatePaymentTerms(c){
  if(c.amendment){ok(active.every(p=>p.historical||p.due<=paymentDeadline(c.eventDate,c.settlementDays||0)),'Vencimento ultrapassa o prazo de quitação.');return c;}
  if(c.paymentPlan!=='standard')return c;
  const entry=c.installments.filter(p=>p.kind==='entry'),balance=c.installments.filter(p=>p.kind==='balance');
- ok(c.signedOn<=c.eventDate&&entry.length===1&&entry[0].amount===entryAmount(c.amount)&&entry[0].due===c.signedOn&&['pix','cartao'].includes(entry[0].method)&&!entry[0].interCode,'Entrada deve ser de 30% do contrato, no fechamento, via Pix ou cartão.');
- ok(balance.length>=1&&balance.length<=10&&entry.length+balance.length===c.installments.length&&balance.every(p=>p.method==='boleto'&&p.due>=c.signedOn),'Saldo deve ser dividido em 1 a 10 boletos.');
- const sorted=[...balance].sort((a,b)=>a.due.localeCompare(b.due)),expected=standardSchedule(c.amount,c.signedOn,paymentDeadline(c.eventDate,c.settlementDays||0),sorted.length,sorted[0].due,entry[0].method);
- ok(sorted.every((p,i)=>p.due===expected[i+1].due&&p.amount===expected[i+1].amount),'Confira as parcelas mensais e valores do saldo de 70%.');
+ ok(c.signedOn<=c.eventDate&&entry.length===1&&entry[0].amount>=entryAmount(c.amount)&&entry[0].due===c.signedOn&&['pix','cartao'].includes(entry[0].method)&&!entry[0].interCode,'Entrada deve ser de pelo menos 30% do contrato, no fechamento, via Pix ou cartão.');
+ ok(balance.length<=(entry[0].amount===c.amount?0:10)&&(entry[0].amount===c.amount||balance.length>=1)&&entry.length+balance.length===c.installments.length&&balance.every(p=>p.method==='boleto'&&p.due>=c.signedOn),'Saldo deve ser dividido em 1 a 10 boletos.');
+ ok(balance.every(p=>p.due<=paymentDeadline(c.eventDate,c.settlementDays||0))&&entry[0].amount+balance.reduce((s,p)=>s+p.amount,0)===c.amount,'Confira valores personalizados e prazo de quitação.');
  return c;
 }
 export function entryProgress(d,c){
@@ -302,4 +306,46 @@ export function filterContracts(d,{query='',center='',status='',finance='',deliv
   if(delivery==='pending'&&(!booked(c)||c.production==='delivered')||delivery==='late'&&(!booked(c)||c.production==='delivered'||!c.deliveryDue||c.deliveryDue>=today))return false;
   return !((from||to)&&(!value||from&&value<from||to&&value>to));
  });
+}
+
+/* Public tariffs, checked 2026-11-28. Rates in basis points; fixed fees in cents.
+ * Null = not verified for this account, never silently assumed free. */
+export const feeChannels={direct:'Pix direto / dinheiro / sem tarifa',inter_boleto:'Inter · boleto código de barras',inter_boleto_pix:'Inter · boleto QR Pix',inter_debit:'Inter Tap to Pay · débito',inter_credit:'Inter Tap to Pay · crédito',mp_pix:'Mercado Pago Link · Pix',mp_credit:'Mercado Pago Link · crédito',mp_debit:'Mercado Pago Link · débito virtual CAIXA',mp_boleto:'Mercado Pago Link · boleto',hax_pix:'HAX Fotos · Pix do site',manual:'Outra tarifa / valor manual'};
+export const feeDefaults={interQuota:30,interBarcode:249,interQr:99,interDebit:63,interCredit:[135,...Array(11).fill(null)],interDebitConfirmed:false,interCreditConfirmed:false,mpCredit:498,mpPix:99,mpDebit:399,mpBoleto:399,mpExtra:[0,253,462,669,866,996,1124,1250,1373,1493,1612,1728,1862,1980,2079,2207,2316,2428],mpSellerInterest:true,haxPix:99};
+export const feeSettings=d=>({...feeDefaults,...d.settings.fees});
+export function validateFeeSettings(s){
+ const rate=x=>Number.isInteger(x)&&x>=0&&x<=10000;
+ for(const k of ['interDebit','mpCredit','mpPix','mpDebit','mpBoleto','haxPix'])ok(rate(s[k]),'Taxa percentual inválida.');
+ for(const k of ['interBarcode','interQr'])ok(cash(s[k]),'Tarifa fixa inválida.');
+ ok(Number.isInteger(s.interQuota)&&s.interQuota>=0&&s.interQuota<=10000,'Cota inválida.');
+ ok(Array.isArray(s.interCredit)&&s.interCredit.length===12&&s.interCredit.every(x=>x===null||rate(x)),'Tabela Inter inválida.');
+ ok(Array.isArray(s.mpExtra)&&s.mpExtra.length===18&&s.mpExtra.every(rate)&&s.mpExtra.every(x=>x+s.mpCredit<=10000),'Tabela Mercado Pago inválida.');
+ for(const k of ['interDebitConfirmed','interCreditConfirmed','mpSellerInterest'])ok(typeof s[k]==='boolean','Configuração de taxa inválida.');
+ return s;
+}
+export function estimateFee(d,{channel,amount,date,parts=1,manualAmount=null,sellerInterest,extraUsed=0}){
+ const s=feeSettings(d);ok(Object.hasOwn(feeChannels,channel)&&cash(amount,1)&&validDate(date),'Recebimento/tarifa inválido.');
+ ok(Number.isInteger(parts)&&parts>=1&&parts<=(channel==='inter_credit'?12:18),'Parcelamento do cartão inválido.');
+ let rate=0,fixed=0,source='estimate',note='';
+ if(channel==='inter_boleto'||channel==='inter_boleto_pix'){
+  ok(Number.isInteger(extraUsed)&&extraUsed>=0&&extraUsed<=10000,'Cota externa inválida.');
+  const used=new Set(d.receipts.filter(r=>r.date.slice(0,7)===date.slice(0,7)&&(r.source==='inter'||['inter_boleto','inter_boleto_pix'].includes(r.fee?.channel))).map(r=>r.contractId+'/'+r.installmentId)).size;
+  fixed=used+extraUsed>=s.interQuota?(channel==='inter_boleto'?s.interBarcode:s.interQr):0;
+  note='Cota estimada: '+(used+extraUsed)+' liquidações registradas/informadas antes desta. Confira no extrato; inclui boletos externos somente se informados.';
+ }else if(channel==='inter_debit'){rate=s.interDebit;note=s.interDebitConfirmed?'Tarifa cadastrada da conta.':'Referência mínima pública; confirme no app Inter.';}
+ else if(channel==='inter_credit'){rate=s.interCredit[parts-1];note=rate===null?'Cadastre a taxa efetiva do parcelamento no Inter.':s.interCreditConfirmed?'Tarifa cadastrada da conta.':'Referência pública ou cadastrada; confira no Inter.';}
+ else if(channel==='mp_credit'){rate=s.mpCredit+((sellerInterest??s.mpSellerInterest)?s.mpExtra[parts-1]:0);note='Link Mercado Pago; confira prazo e juros do vendedor.';}
+ else if(channel==='mp_pix')rate=s.mpPix;
+ else if(channel==='mp_debit')rate=s.mpDebit;
+ else if(channel==='mp_boleto')rate=s.mpBoleto;
+ else if(channel==='hax_pix')rate=s.haxPix;
+ else if(channel==='manual')rate=null;
+ else if(channel==='direct')source='manual';
+ let value=rate===null?null:Math.round(amount*rate/10000)+fixed;
+ if(manualAmount!==null){ok(cash(manualAmount)&&manualAmount<=amount,'Taxa manual inválida.');value=manualAmount;source='manual';note='Valor informado no recebimento.';}
+ ok(value===null||cash(value)&&value<=amount,'Taxa maior que o valor recebido.');
+ return {channel,parts,amount:value,source,rate,fixed,note};
+}
+export function feeMovements(d){
+ return [...d.receipts,...(d.otherIncome||[])].flatMap(x=>x.fee?.amount!==null&&x.fee?.amount!==undefined?[{id:x.id,date:x.date,amount:x.fee.amount,channel:x.fee.channel,source:x.fee.source,contractId:x.contractId,center:x.center,voidedOn:x.feeRefunded?x.voidedOn:undefined}]:[]);
 }
