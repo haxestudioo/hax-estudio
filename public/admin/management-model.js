@@ -182,7 +182,7 @@ export function validatePaymentTerms(c){
  if(c.amendment){ok(active.every(p=>p.historical||p.due<=paymentDeadline(c.eventDate,c.settlementDays||0)),'Vencimento ultrapassa o prazo de quitação.');return c;}
  if(c.paymentPlan!=='standard')return c;
  const entry=c.installments.filter(p=>p.kind==='entry'),balance=c.installments.filter(p=>p.kind==='balance');
- ok(c.signedOn<=c.eventDate&&entry.length===1&&entry[0].amount>=entryAmount(c.amount)&&entry[0].due===c.signedOn&&['pix','cartao'].includes(entry[0].method)&&!entry[0].interCode,'Entrada deve ser de pelo menos 30% do contrato, no fechamento, via Pix ou cartão.');
+ ok(c.signedOn<=c.eventDate&&entry.length===1&&cash(entry[0].amount,1)&&entry[0].amount<=c.amount&&entry[0].due===c.signedOn&&['pix','cartao'].includes(entry[0].method)&&!entry[0].interCode,'Informe uma entrada positiva, de até o valor total do contrato, no fechamento, via Pix ou cartão.');
  ok(balance.length<=(entry[0].amount===c.amount?0:10)&&(entry[0].amount===c.amount||balance.length>=1)&&entry.length+balance.length===c.installments.length&&balance.every(p=>p.method==='boleto'&&p.due>=c.signedOn),'Saldo deve ser dividido em 1 a 10 boletos.');
  ok(balance.every(p=>p.due<=paymentDeadline(c.eventDate,c.settlementDays||0))&&entry[0].amount+balance.reduce((s,p)=>s+p.amount,0)===c.amount,'Confira valores personalizados e prazo de quitação.');
  return c;

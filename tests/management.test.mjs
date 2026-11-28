@@ -95,8 +95,8 @@ test('taxas vinculadas, correção, estornos e caixa líquido',()=>{
  hax.feeRefunded=true;validateManagement(d);assert.equal(monthSummary(d,'2026-12','2026-12-02').cashBalance,0);
  assert.equal(estimateFee(d,{channel:'inter_boleto',amount,date,extraUsed:30}).amount,249);assert.equal(estimateFee(d,{channel:'inter_boleto_pix',amount,date,extraUsed:30}).amount,99);assert.equal(estimateFee(d,{channel:'inter_boleto',amount,date}).amount,0);
 });
-test('entrada superior a 30%, boletos desiguais e pagamento integral',()=>{
+test('entrada abaixo ou acima de 30%, boletos desiguais e pagamento integral',()=>{
  const signedOn='2026-11-28',eventDate='2027-04-10',c={paymentPlan:'standard',amount:500000,signedOn,eventDate,installments:[{kind:'entry',amount:200000,due:signedOn,method:'pix'},{kind:'balance',amount:100000,due:'2027-01-10',method:'boleto'},{kind:'balance',amount:200000,due:'2027-03-15',method:'boleto'}]};
- validatePaymentTerms(c);assert.throws(()=>validatePaymentTerms({...c,installments:[{...c.installments[0],amount:100000},...c.installments.slice(1)]}));assert.throws(()=>validatePaymentTerms({...c,installments:[...c.installments.slice(0,2),{...c.installments[2],due:'2027-04-11'}]}));
+ validatePaymentTerms(c);const lower={...c,installments:[{...c.installments[0],amount:100000},c.installments[1],{...c.installments[2],amount:300000}]};validatePaymentTerms(lower);assert.throws(()=>validatePaymentTerms({...c,installments:[{...c.installments[0],amount:0},c.installments[1],{...c.installments[2],amount:400000}]}));assert.throws(()=>validatePaymentTerms({...c,installments:[{...c.installments[0],amount:100000},...c.installments.slice(1)]}));assert.throws(()=>validatePaymentTerms({...c,installments:[...c.installments.slice(0,2),{...c.installments[2],due:'2027-04-11'}]}));
  validatePaymentTerms({...c,installments:[{...c.installments[0],amount:c.amount}]});
 });
