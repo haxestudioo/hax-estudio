@@ -1,6 +1,6 @@
 // Valores monetários em centavos. Sem conexão com bancos ou emissão de boletos.
-export const defaults={salary:300000,fixed:50000,monthlyContracts:4,reserve:10,provision:8,profit:15,capacity:1,openingBalance:0};
-export const categories={freelancer:'Freelancers',materials:'Materiais',rental:'Aluguel de equipamentos',transport:'Deslocamento',food:'Alimentação',editing:'Edição terceirizada',equipment:'Compra/manutenção de equipamentos',adobe:'Adobe',traffic:'Tráfego pago',das:'DAS / impostos',hosting:'Hospedagem / serviços',fixed:'Outros custos fixos',salary:'Retirada do titular',fees:'Taxas financeiras',other:'Outros'};
+export const defaults={salary:300000,fixed:50000,monthlyContracts:4,reserve:10,provision:8,profit:15,capacity:1,openingBalance:0,settlementDays:0};
+export const categories={freelancer:'Freelancers',materials:'Materiais',rental:'Aluguel de equipamentos',transport:'Deslocamento',food:'Alimentação',editing:'Edição terceirizada',equipment:'Compra/manutenção de equipamentos',adobe:'Adobe',traffic:'Tráfego pago',das:'DAS / impostos',hosting:'Hospedagem / serviços',fixed:'Outros custos fixos',salary:'Retirada do titular',fees:'Taxas financeiras',refund:'Devoluções a clientes',other:'Outros'};
 export const blank=()=>({version:1,settings:{...defaults},clients:[],freelancers:[],contracts:[],expenses:[],receipts:[],otherIncome:[],audit:[]});
 const ok=(condition,msg)=>{if(!condition)throw Error(msg);};
 export const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
@@ -11,7 +11,7 @@ const cash=(v,min=0)=>Number.isSafeInteger(v)&&v>=min&&v<=10000000000;
 const list=(v,n=5000)=>Array.isArray(v)&&v.length<=n;
 export function validateManagement(d){
  ok(d&&d.version===1&&d.settings,'Gestão inválida.');
- const s=d.settings;
+ const s=d.settings;if(s.settlementDays===undefined)s.settlementDays=0;ok(Number.isInteger(s.settlementDays)&&s.settlementDays>=0&&s.settlementDays<=30,'Prazo de quitação inválido.');
  for(const k of ['salary','fixed'])ok(cash(s[k]),'Meta financeira inválida.');
  ok(Number.isSafeInteger(s.openingBalance)&&Math.abs(s.openingBalance)<=10000000000,'Saldo inicial inválido.');
  for(const k of ['monthlyContracts','capacity'])ok(Number.isInteger(s[k])&&s[k]>=1&&s[k]<=100,'Capacidade inválida.');
@@ -27,12 +27,15 @@ export function validateManagement(d){
  for(const x of d.clients)ok(str(x.name,160)&&x.name.trim()&&str(x.phone,80)&&str(x.email,200)&&str(x.notes,4000),'Cliente inválido.');
  for(const x of d.freelancers)ok(str(x.name,160)&&x.name.trim()&&str(x.role,120)&&str(x.phone,80)&&cash(x.rate)&&str(x.notes,4000),'Freelancer inválido.');
  for(const x of d.contracts){
-  ok(clients.has(x.clientId)&&str(x.plan,200)&&x.plan.trim()&&cash(x.amount,1)&&validDate(x.signedOn)&&validDate(x.eventDate)&&validDate(x.endDate)&&validTime(x.start)&&validTime(x.end)&&x.eventDate+'T'+x.start<x.endDate+'T'+x.end&&(Date.parse(x.endDate)-Date.parse(x.eventDate))/86400000<=365&&str(x.location,500)&&str(x.notes,8000)&&['lead','awaiting_entry','confirmed','completed','cancelled'].includes(x.status),'Contrato inválido: confira cliente, valor, datas e horários.');
+  ok(clients.has(x.clientId)&&str(x.plan,200)&&x.plan.trim()&&cash(x.amount,x.status==='cancelled'?0:1)&&validDate(x.signedOn)&&validDate(x.eventDate)&&validDate(x.endDate)&&validTime(x.start)&&validTime(x.end)&&x.eventDate+'T'+x.start<x.endDate+'T'+x.end&&(Date.parse(x.endDate)-Date.parse(x.eventDate))/86400000<=365&&str(x.location,500)&&str(x.notes,8000)&&['lead','awaiting_entry','awaiting_review','confirmed','completed','cancelled'].includes(x.status),'Contrato inválido: confira cliente, valor, datas e horários.');
   ok(list(x.team,100)&&new Set(x.team.map(t=>t.id)).size===x.team.length&&x.team.every(t=>people.has(t.id)&&cash(t.rate)),'Equipe inválida.');
-  ok(list(x.installments,120)&&x.installments.length&&new Set(x.installments.map(p=>p.id)).size===x.installments.length&&x.installments.every(p=>id(p.id)&&validDate(p.due)&&cash(p.amount,1)&&['boleto','pix','cartao','dinheiro','transferencia','outro'].includes(p.method))&&x.installments.reduce((a,p)=>a+p.amount,0)===x.amount,'As parcelas devem somar o valor do contrato.');
-  if(x.paymentPlan!==undefined)ok(x.paymentPlan==='standard','Condição de pagamento inválida.');if(x.paymentPlan==='standard')validatePaymentTerms(x);
+  ok(list(x.installments,120)&&(x.installments.length||x.status==='cancelled')&&new Set(x.installments.map(p=>p.id)).size===x.installments.length&&x.installments.every(p=>id(p.id)&&validDate(p.due)&&cash(p.amount,1)&&['boleto','pix','cartao','dinheiro','transferencia','outro'].includes(p.method))&&x.installments.filter(p=>!p.retired).reduce((a,p)=>a+p.amount,0)===x.amount,'As parcelas devem somar o valor do contrato.');
+  if(x.paymentPlan!==undefined)ok(['standard','free'].includes(x.paymentPlan),'Condição de pagamento inválida.');if(x.paymentPlan==='standard'||x.paymentPlan==='free')validatePaymentTerms(x);
+  if(x.settlementDays!==undefined)ok(Number.isInteger(x.settlementDays)&&x.settlementDays>=0&&x.settlementDays<=30,'Prazo de quitação inválido.');
+  if(x.amendment)ok(str(x.amendment.reason,500)&&validDate(x.amendment.date)&&cash(x.amendment.originalAmount),'Alteração contratual inválida.');
+  if(x.cancellation)ok(x.status==='cancelled'&&cash(x.cancellation.retention)&&cash(x.cancellation.originalAmount)&&validDate(x.cancellation.date)&&str(x.cancellation.reason,500)&&cash(x.cancellation.refund),'Cancelamento inválido.');
   if(x.center!==undefined)ok(Object.hasOwn(centers,x.center),'Centro inválido.');if(x.production!==undefined)ok(Object.hasOwn(stages,x.production),'Etapa inválida.');if(x.deliveryDue)ok(validDate(x.deliveryDue),'Prazo inválido.');if(x.productionNotes!==undefined)ok(str(x.productionNotes,4000),'Observações inválidas.');
-  for(const p of x.installments){const reference=installmentReference(x,p);ok(!referenceCodes.has(reference),'Referência de parcela duplicada.');referenceCodes.add(reference);if(p.interCode){ok(p.method==='boleto'&&typeof p.interCode==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.interCode)&&!interCodes.has(p.interCode.toLowerCase()),'Código Inter inválido ou já vinculado a outra parcela.');interCodes.add(p.interCode.toLowerCase());}for(const k of ['interStatus','interReview','interCheckedAt'])if(p[k]!==undefined)ok(str(p[k],500),'Registro de conciliação inválido.');}
+  for(const p of x.installments){const reference=installmentReference(x,p);ok(!referenceCodes.has(reference),'Referência de parcela duplicada.');referenceCodes.add(reference);if(p.retired)ok(!p.interCode&&paidFor(d,x.id,p.id)===0,'Parcela histórica inválida.');if(p.interCode){ok(p.method==='boleto'&&typeof p.interCode==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.interCode)&&!interCodes.has(p.interCode.toLowerCase()),'Código Inter inválido ou já vinculado a outra parcela.');interCodes.add(p.interCode.toLowerCase());}for(const k of ['interStatus','interReview','interCheckedAt'])if(p[k]!==undefined)ok(str(p[k],500),'Registro de conciliação inválido.');}
  }
  for(const x of d.expenses)ok(Object.hasOwn(categories,x.category)&&str(x.description,500)&&x.description.trim()&&cash(x.amount,1)&&validDate(x.due)&&(!x.paidOn||validDate(x.paidOn))&&(!x.contractId||contracts.has(x.contractId))&&(!x.freelancerId||people.has(x.freelancerId)),'Despesa inválida.');
  for(const x of d.expenses){if(x.center!==undefined)ok(Object.hasOwn(centers,x.center),'Centro inválido.');if(x.paymentMethod!==undefined)ok(str(x.paymentMethod,80),'Forma inválida.');if(x.reference!==undefined)ok(str(x.reference,500),'Referência inválida.');}
@@ -53,7 +56,7 @@ export function monthSummary(d,month,today){
  const net=(rows,dateKey,predicate=()=>true)=>sum(rows.filter(x=>predicate(x)&&inMonth(x[dateKey])))-sum(rows.filter(x=>predicate(x)&&x[dateKey]&&inMonth(x.voidedOn)));
  const serviceIncome=net(d.receipts,'date'),otherIncome=net(d.otherIncome||[],'date'),income=serviceIncome+otherIncome,out=net(d.expenses,'paidOn'),salary=net(d.expenses,'paidOn',x=>x.category==='salary'),operating=out-salary;
  const sold=sum(d.contracts.filter(x=>booked(x)&&inMonth(x.signedOn)));
- const all=d.contracts.filter(x=>booked(x)).flatMap(c=>c.installments.map(p=>({...p,contractId:c.id,remaining:p.amount-paidFor(d,c.id,p.id)})));
+ const all=d.contracts.filter(financiallyActive).flatMap(c=>activeInstallments(c).map(p=>({...p,contractId:c.id,remaining:p.amount-paidFor(d,c.id,p.id)})));
  const pending=all.filter(x=>x.remaining>0),receivable=sum(pending,'remaining'),due=sum(pending.filter(x=>inMonth(x.due)),'remaining'),overdue=sum(pending.filter(x=>x.due<today),'remaining');
  const payables=d.expenses.filter(x=>!x.paidOn&&!x.voidedOn), payable=sum(payables.filter(x=>inMonth(x.due))),totalPayable=sum(payables);
  const reserve=Math.round(Math.max(0,income)*d.settings.reserve/100),provision=Math.round(Math.max(0,income)*d.settings.provision/100),salaryGap=Math.max(0,d.settings.salary-salary);
@@ -112,7 +115,7 @@ export function syncTeamExpenses(d,uid,today){
 export function forecast(d,start,today,count=6){
  const base=new Date(start+'-01T00:00:00Z');let balance=monthSummary(d,today.slice(0,7),today).cashBalance;
  return Array.from({length:count},(_,i)=>{const month=new Date(Date.UTC(base.getUTCFullYear(),base.getUTCMonth()+i,1)).toISOString().slice(0,7);
- const inMonth=v=>v&&v.slice(0,7)===month,receipts=d.contracts.filter(booked).flatMap(c=>c.installments.map(p=>({...p,remaining:p.amount-paidFor(d,c.id,p.id)}))).filter(p=>p.remaining>0&&(inMonth(p.due)||(i===0&&p.due<start+'-01')));
+ const inMonth=v=>v&&v.slice(0,7)===month,receipts=d.contracts.filter(financiallyActive).flatMap(c=>activeInstallments(c).map(p=>({...p,remaining:p.amount-paidFor(d,c.id,p.id)}))).filter(p=>p.remaining>0&&(inMonth(p.due)||(i===0&&p.due<start+'-01')));
  const expenses=d.expenses.filter(x=>!x.paidOn&&!x.voidedOn&&(inMonth(x.due)||(i===0&&x.due<start+'-01')));
  const income=receipts.reduce((s,x)=>s+x.remaining,0),out=expenses.reduce((s,x)=>s+x.amount,0),fixed=expenses.filter(x=>['adobe','traffic','das','hosting','fixed'].includes(x.category)).reduce((s,x)=>s+x.amount,0),salary=expenses.filter(x=>x.category==='salary').reduce((s,x)=>s+x.amount,0);
  const actual=monthSummary(d,month,today),planned=out+Math.max(0,d.settings.fixed-fixed-actual.byCategory.adobe-actual.byCategory.traffic-actual.byCategory.das-actual.byCategory.hosting-actual.byCategory.fixed)+Math.max(0,d.settings.salary-salary-actual.salary);
@@ -138,7 +141,9 @@ export function installmentReference(c,p){
 }
 
 export const paymentMethods=['boleto','pix','cartao','dinheiro','transferencia','outro'];
-export const canReceive=c=>booked(c)||c.status==='awaiting_entry';
+export const canReceive=c=>booked(c)||['awaiting_entry','awaiting_review'].includes(c.status)||!!c.cancellation;
+export const financiallyActive=c=>booked(c)||!!c.cancellation;
+export const activeInstallments=c=>c.installments.filter(p=>!p.retired);
 export const entryAmount=amount=>Math.round(amount*30/100);
 export function firstBoletoDate(signedOn,eventDate){
  ok(validDate(signedOn)&&validDate(eventDate)&&signedOn<=eventDate,'A data do evento deve ser igual ou posterior ao fechamento.');
@@ -159,21 +164,23 @@ export function standardSchedule(amount,signedOn,eventDate,count,first,entryMeth
  return [{kind:'entry',due:signedOn,amount:entry,method:entryMethod},...schedule(amount-entry,count,first,'boleto').map(p=>({...p,kind:'balance'}))];
 }
 export function validatePaymentTerms(c){
- const boletos=c.installments.filter(p=>p.method==='boleto');
+ if(c.paymentPlan==='free'||c.cancellation)return c;
+ const active=activeInstallments(c),boletos=active.filter(p=>p.method==='boleto');
  ok(boletos.length<=10,'O contrato pode ter no máximo 10 boletos.');
- ok(boletos.every(p=>p.due<=c.eventDate),'Nenhum boleto pode vencer após a data do evento.');
+ ok(boletos.every(p=>p.historical||p.due<=paymentDeadline(c.eventDate,c.settlementDays||0)),'Nenhum boleto pode vencer após o prazo de quitação.');
+ if(c.amendment){ok(active.every(p=>p.historical||p.due<=paymentDeadline(c.eventDate,c.settlementDays||0)),'Vencimento ultrapassa o prazo de quitação.');return c;}
  if(c.paymentPlan!=='standard')return c;
  const entry=c.installments.filter(p=>p.kind==='entry'),balance=c.installments.filter(p=>p.kind==='balance');
  ok(c.signedOn<=c.eventDate&&entry.length===1&&entry[0].amount===entryAmount(c.amount)&&entry[0].due===c.signedOn&&['pix','cartao'].includes(entry[0].method)&&!entry[0].interCode,'Entrada deve ser de 30% do contrato, no fechamento, via Pix ou cartão.');
  ok(balance.length>=1&&balance.length<=10&&entry.length+balance.length===c.installments.length&&balance.every(p=>p.method==='boleto'&&p.due>=c.signedOn),'Saldo deve ser dividido em 1 a 10 boletos.');
- const sorted=[...balance].sort((a,b)=>a.due.localeCompare(b.due)),expected=standardSchedule(c.amount,c.signedOn,c.eventDate,sorted.length,sorted[0].due,entry[0].method);
+ const sorted=[...balance].sort((a,b)=>a.due.localeCompare(b.due)),expected=standardSchedule(c.amount,c.signedOn,paymentDeadline(c.eventDate,c.settlementDays||0),sorted.length,sorted[0].due,entry[0].method);
  ok(sorted.every((p,i)=>p.due===expected[i+1].due&&p.amount===expected[i+1].amount),'Confira as parcelas mensais e valores do saldo de 70%.');
  return c;
 }
 export function entryProgress(d,c){
- const p=c.installments.find(p=>p.kind==='entry');
+ const p=c.installments.find(p=>p.kind==='entry'&&!p.retired);
  if(!p)return null;
- const paid=paidFor(d,c.id,p.id);return {p,paid,remaining:Math.max(0,p.amount-paid)};
+ const paid=paidFor(d,c.id,p.id),required=c.amendment?.entryRequired??p.amount;return {p,paid,remaining:Math.max(0,required-paid)};
 }
 export function receiptMethod(d,r){
  return r.method||(r.source==='inter'?'boleto':d.contracts.find(c=>c.id===r.contractId)?.installments.find(p=>p.id===r.installmentId)?.method)||'outro';
@@ -185,13 +192,59 @@ export function dateCapacityConflict(d,c){
  for(const x of others)for(const s of daysOf(x))counts[s]=(counts[s]||0)+1;
  return daysOf(c).some(s=>(counts[s]||0)>=d.settings.capacity);
 }
-export function confirmPaidEntries(d){
+export function confirmPaidEntries(d,{ids=null}={}){
  const confirmed=[],review=[];
- for(const c of d.contracts.filter(x=>x.status==='awaiting_entry'&&x.paymentPlan==='standard')){
+ for(const c of d.contracts.filter(x=>x.status==='awaiting_entry'&&x.paymentPlan==='standard'&&(!ids||ids.includes(x.id)))){
   if(entryProgress(d,c)?.remaining!==0)continue;
   const candidate={...c,status:'confirmed'};
   if(teamConflict(d,candidate).length||dateCapacityConflict(d,candidate)){review.push(c.id);continue;}
   c.status='confirmed';confirmed.push(c.id);
  }
  return {confirmed,review};
+}
+
+export function paymentDeadline(eventDate,days=0){
+ ok(validDate(eventDate)&&Number.isInteger(days)&&days>=0&&days<=30,'Prazo de quitação inválido.');
+ const dt=new Date(eventDate+'T00:00:00Z');dt.setUTCDate(dt.getUTCDate()-days);return dt.toISOString().slice(0,10);
+}
+export function contractFinancial(d,c,today){
+ const received=d.receipts.filter(r=>r.contractId===c.id&&!r.voidedOn).reduce((s,r)=>s+r.amount,0),pending=activeInstallments(c).filter(p=>paidFor(d,c.id,p.id)<p.amount),remaining=pending.reduce((s,p)=>s+p.amount-paidFor(d,c.id,p.id),0);
+ const refundRows=d.expenses.filter(x=>x.contractId===c.id&&x.category==='refund'&&!x.voidedOn),refundPaid=refundRows.filter(x=>x.paidOn).reduce((s,x)=>s+x.amount,0),refundPending=refundRows.filter(x=>!x.paidOn).reduce((s,x)=>s+x.amount,0);
+ const status=c.cancellation?'Cancelado'+(remaining?' · multa pendente':refundPending?' · devolução pendente':''):c.status==='cancelled'?'Cancelado':c.status==='lead'?'Orçamento':entryProgress(d,c)?.remaining>0?'Aguardando entrada':remaining===0?'Quitado':pending.some(p=>p.due<today)?'Parcela atrasada':'Em dia';
+ return {received,remaining,refundPaid,refundPending,status,pending};
+}
+// Preserve every historical receipt reference, even when reversed. Open bank charges are locked.
+export function amendmentBase(d,c){
+ const kept=[],open=[];
+ for(const p of c.installments){
+  const history=d.receipts.some(r=>r.contractId===c.id&&r.installmentId===p.id),paid=paidFor(d,c.id,p.id);
+  if(p.interCode&&paid<p.amount&&!p.retired)throw Error('Confira e desvincule os boletos em aberto no Inter antes de renegociar.');
+  if(paid){kept.push({...p,amount:paid,historical:true});}
+  else if(history||p.retired){const q={...p,retired:true,historical:true};delete q.interCode;kept.push(q);}
+  else open.push(p);
+ }
+ return {kept,paid:kept.filter(p=>!p.retired).reduce((s,p)=>s+p.amount,0),open};
+}
+export function amendContract(d,c,{amount,rows,reason,date,uid}){
+ ok(!c.cancellation&&c.status!=='cancelled'&&str(reason,500)&&reason.trim()&&validDate(date),'Informe o motivo da alteração.');
+ const {kept,paid}=amendmentBase(d,c);
+ ok(cash(amount,1)&&amount>=paid,'O novo valor não pode ser inferior ao valor recebido. Use devolução/cancelamento quando necessário.');
+ const outstanding=amount-paid;
+ ok(Array.isArray(rows)&&rows.reduce((s,p)=>s+p.amount,0)===outstanding,'As novas parcelas devem somar o saldo devedor.');
+ const originalEntry=c.installments.find(p=>p.kind==='entry'&&!p.retired);
+ // Renegociação não altera o sinal originalmente acordado. Uma entrada parcialmente paga
+ // permanece exigível pelo saldo correspondente, em uma parcela separada.
+ let nextRows=rows.map(p=>({...p,id:uid(),kind:'balance'}));
+ if(c.paymentPlan==='standard'&&entryProgress(d,c)?.remaining>0)throw Error('Finalize a entrada original antes de renegociar; para cancelar use o acerto de cancelamento.');
+ const next={...c,amount,installments:[...kept,...nextRows],amendment:{originalAmount:c.amendment?.originalAmount??c.amount,entryRequired:originalEntry?.amount||0,date,reason:reason.trim()}};
+ validatePaymentTerms(next);return next;
+}
+export function cancelContract(d,c,{retention,reason,date,due,method,uid}){
+ ok(!c.cancellation&&str(reason,500)&&reason.trim()&&validDate(date)&&validDate(due)&&cash(retention)&&paymentMethods.includes(method),'Confira o acerto de cancelamento.');
+ const {kept,paid}=amendmentBase(d,c),refund=Math.max(0,paid-retention),fee=Math.max(0,retention-paid);
+ ok(retention<=c.amount,'Retenção/multa superior ao valor contratado: revise o acordo.');
+ const installments=[...kept,...(fee?[{id:uid(),amount:fee,due,method,kind:'settlement'}]:[])];
+ const next={...c,status:'cancelled',amount:paid+fee,installments,cancellation:{originalAmount:c.amendment?.originalAmount??c.amount,retention,refund,date,reason:reason.trim()}};
+ if(refund)d.expenses.push({id:uid(),description:'Devolução de cancelamento · '+c.plan,category:'refund',amount:refund,due,paidOn:'',contractId:c.id,freelancerId:'',paymentMethod:method});
+ return next;
 }
