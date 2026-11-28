@@ -88,7 +88,7 @@ export async function reconcileInter(storage,{lookup=lookupInter,limit=40,codes=
 
 export async function searchInter(reference,start,end){
  if(typeof reference!=='string'||!reference.trim()||reference.length>80||!validDate(start)||!validDate(end)||start>end||(Date.parse(end)-Date.parse(start))/86400000>90)throw Error('Informe referência e período de até 90 dias.');
- const account=env('INTER_ACCOUNT_NUMBER'),query=new URLSearchParams({seuNumero:reference.trim(),dataInicial:start,dataFinal:end});
+ const account=env('INTER_ACCOUNT_NUMBER'),query=new URLSearchParams({seuNumero:reference.trim(),dataInicial:start,dataFinal:end,pagina:'0',tamanhoPagina:'30'});
  const raw=await request('/cobranca/v3/cobrancas?'+query,{headers:{Authorization:'Bearer '+await token(),...(account?{'x-conta-corrente':account}:{})}});
  if(!Array.isArray(raw.cobrancas))throw Error('Formato de resposta inesperado. Consulte pelo UUID.');
  return raw.cobrancas.map(x=>x.cobranca||x).filter(x=>uuid.test(x.codigoSolicitacao)&&String(x.seuNumero)===reference.trim()).slice(0,30).map(x=>({code:x.codigoSolicitacao,reference:x.seuNumero,amount:toCents(x.valorNominal),due:x.dataVencimento,status:x.situacao}));

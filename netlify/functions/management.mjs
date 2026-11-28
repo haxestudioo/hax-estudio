@@ -21,7 +21,7 @@ function changes(old,next,action){
   }
  }
  if(JSON.stringify(old.settings)!==JSON.stringify(next.settings))history.push({id:randomUUID(),at,action:'alteração',entity:'settings',recordId:'settings',before:old.settings,after:next.settings});
- return history.slice(-500);
+ const recent=history.slice(-500);while(recent.length&&JSON.stringify(recent).length>600000)recent.shift();return recent;
 }
 export async function writeManagement(storage,data,revision,{action='',restore=false}={}){
  const old=await readManagement(storage);if(old.revision!==revision)throw Error('Outro acesso alterou os dados. Recarregue antes de tentar novamente.');
@@ -35,6 +35,7 @@ export async function writeManagement(storage,data,revision,{action='',restore=f
  for(const c of data.contracts)if(booked(c)&&teamConflict(data,c).length)throw Error('Conflito de escala de freelancer.');
  for(const x of [...data.receipts,...data.expenses,...data.otherIncome])if([x.date,x.paidOn,x.voidedOn].some(v=>v&&v>day()))throw Error('Movimento financeiro futuro não permitido.');
  data.audit=changes(old.data,data,action);validateManagement(data);
+ if(JSON.stringify(data).length>2900000)throw Error('Base próxima do limite. Exporte os dados antes de adicionar registros.');
  const next=availabilityIndex(data);
  const saved=await storage.setJSON(managementKey,pack(data),revision==='initial'?{onlyIfNew:true}:{onlyIfMatch:revision});
  if(!saved.modified)throw Error('Outro acesso alterou os dados. Recarregue antes de tentar novamente.');
@@ -51,6 +52,8 @@ export async function publicAvailability(storage){
 export async function backupManagement(storage){
  const current=await storage.getWithMetadata(managementKey,{type:'json'});
  if(!current?.data)return;
+ const index=await storage.get('management-availability-v2',{type:'json'});
+ if(index?.revision!==current.etag)await storage.setJSON('management-availability-v2',{ready:true,days:availabilityIndex(unpack(current.data)),revision:current.etag});
  const week=new Date().toISOString().slice(0,10);
  await storage.setJSON('management-backup-'+week,{at:new Date().toISOString(),revision:current.etag,encrypted:current.data},{onlyIfNew:true});
  // 7 dias de backups, sem consulta a serviços externos.

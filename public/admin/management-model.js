@@ -18,7 +18,7 @@ export function validateManagement(d){
  for(const k of ['reserve','provision','profit'])ok(Number.isFinite(s[k])&&s[k]>=0&&s[k]<=80,'Percentual inválido.');
  ok(s.reserve+s.provision+s.profit<100,'Percentuais devem somar menos de 100%.');
  for(const k of ['clients','freelancers','contracts','expenses','receipts']){ok(list(d[k]),'Lista inválida: '+k);const seen=new Set();for(const row of d[k]){ok(row&&id(row.id)&&!seen.has(row.id),'ID inválido ou duplicado.');seen.add(row.id);}}
- const interCodes=new Set();
+ const interCodes=new Set(),referenceCodes=new Set();
  for(const k of ['otherIncome','audit'])if(d[k]===undefined)d[k]=[];
  ok(list(d.otherIncome)&&list(d.audit,500),'Histórico inválido.');
  const extraIds=new Set();for(const x of d.otherIncome){ok(id(x.id)&&!extraIds.has(x.id)&&cash(x.amount,1)&&validDate(x.date)&&str(x.description,500)&&Object.hasOwn(centers,x.center),'Receita avulsa inválida.');extraIds.add(x.id);}
@@ -31,7 +31,7 @@ export function validateManagement(d){
   ok(list(x.team,100)&&new Set(x.team.map(t=>t.id)).size===x.team.length&&x.team.every(t=>people.has(t.id)&&cash(t.rate)),'Equipe inválida.');
   ok(list(x.installments,120)&&x.installments.length&&new Set(x.installments.map(p=>p.id)).size===x.installments.length&&x.installments.every(p=>id(p.id)&&validDate(p.due)&&cash(p.amount,1)&&['boleto','pix','cartao','dinheiro','transferencia','outro'].includes(p.method))&&x.installments.reduce((a,p)=>a+p.amount,0)===x.amount,'As parcelas devem somar o valor do contrato.');
   if(x.center!==undefined)ok(Object.hasOwn(centers,x.center),'Centro inválido.');if(x.production!==undefined)ok(Object.hasOwn(stages,x.production),'Etapa inválida.');if(x.deliveryDue)ok(validDate(x.deliveryDue),'Prazo inválido.');if(x.productionNotes!==undefined)ok(str(x.productionNotes,4000),'Observações inválidas.');
-  for(const p of x.installments){if(p.interCode){ok(p.method==='boleto'&&typeof p.interCode==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.interCode)&&!interCodes.has(p.interCode.toLowerCase()),'Código Inter inválido ou já vinculado a outra parcela.');interCodes.add(p.interCode.toLowerCase());}for(const k of ['interStatus','interReview','interCheckedAt'])if(p[k]!==undefined)ok(str(p[k],500),'Registro de conciliação inválido.');}
+  for(const p of x.installments){const reference=installmentReference(x,p);ok(!referenceCodes.has(reference),'Referência de parcela duplicada.');referenceCodes.add(reference);if(p.interCode){ok(p.method==='boleto'&&typeof p.interCode==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.interCode)&&!interCodes.has(p.interCode.toLowerCase()),'Código Inter inválido ou já vinculado a outra parcela.');interCodes.add(p.interCode.toLowerCase());}for(const k of ['interStatus','interReview','interCheckedAt'])if(p[k]!==undefined)ok(str(p[k],500),'Registro de conciliação inválido.');}
  }
  for(const x of d.expenses)ok(Object.hasOwn(categories,x.category)&&str(x.description,500)&&x.description.trim()&&cash(x.amount,1)&&validDate(x.due)&&(!x.paidOn||validDate(x.paidOn))&&(!x.contractId||contracts.has(x.contractId))&&(!x.freelancerId||people.has(x.freelancerId)),'Despesa inválida.');
  for(const x of d.expenses){if(x.center!==undefined)ok(Object.hasOwn(centers,x.center),'Centro inválido.');if(x.paymentMethod!==undefined)ok(str(x.paymentMethod,80),'Forma inválida.');if(x.reference!==undefined)ok(str(x.reference,500),'Referência inválida.');}
@@ -129,4 +129,9 @@ export function centerSummary(d,month){
 export function availabilityIndex(d){
  const days={};for(const c of d.contracts.filter(booked)){let day=new Date(c.eventDate+'T00:00:00Z');for(let i=0;i<366&&day.toISOString().slice(0,10)<=c.endDate;i++,day.setUTCDate(day.getUTCDate()+1)){const key=day.toISOString().slice(0,10);if(key===c.endDate&&c.end==='00:00')continue;days[key]=(days[key]||0)+1;}}
  return Object.fromEntries(Object.entries(days).filter(([,n])=>n>=d.settings.capacity).map(([key])=>[key,'busy']));
+}
+
+export function installmentReference(c,p){
+ const value=c.id+'/'+p.id;let hash=14695981039346656037n;for(const ch of value){hash^=BigInt(ch.charCodeAt(0));hash=BigInt.asUintN(64,hash*1099511628211n);}
+ return 'H'+hash.toString(36).toUpperCase().padStart(13,'0');
 }
