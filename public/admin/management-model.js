@@ -1,7 +1,7 @@
 // Valores monetários em centavos. Sem conexão com bancos ou emissão de boletos.
 export const defaults={salary:300000,fixed:50000,monthlyContracts:4,reserve:10,provision:8,profit:15,capacity:1,openingBalance:0};
 export const categories={freelancer:'Freelancers',materials:'Materiais',rental:'Aluguel de equipamentos',transport:'Deslocamento',food:'Alimentação',editing:'Edição terceirizada',equipment:'Compra/manutenção de equipamentos',adobe:'Adobe',traffic:'Tráfego pago',das:'DAS / impostos',hosting:'Hospedagem / serviços',fixed:'Outros custos fixos',salary:'Retirada do titular',fees:'Taxas financeiras',other:'Outros'};
-export const blank=()=>({version:1,settings:{...defaults},clients:[],freelancers:[],contracts:[],expenses:[],receipts:[]});
+export const blank=()=>({version:1,settings:{...defaults},clients:[],freelancers:[],contracts:[],expenses:[],receipts:[],otherIncome:[],audit:[]});
 const ok=(condition,msg)=>{if(!condition)throw Error(msg);};
 export const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
 const validTime=v=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
@@ -19,6 +19,10 @@ export function validateManagement(d){
  ok(s.reserve+s.provision+s.profit<100,'Percentuais devem somar menos de 100%.');
  for(const k of ['clients','freelancers','contracts','expenses','receipts']){ok(list(d[k]),'Lista inválida: '+k);const seen=new Set();for(const row of d[k]){ok(row&&id(row.id)&&!seen.has(row.id),'ID inválido ou duplicado.');seen.add(row.id);}}
  const interCodes=new Set();
+ for(const k of ['otherIncome','audit'])if(d[k]===undefined)d[k]=[];
+ ok(list(d.otherIncome)&&list(d.audit,500),'Histórico inválido.');
+ const extraIds=new Set();for(const x of d.otherIncome){ok(id(x.id)&&!extraIds.has(x.id)&&cash(x.amount,1)&&validDate(x.date)&&str(x.description,500)&&Object.hasOwn(centers,x.center),'Receita avulsa inválida.');extraIds.add(x.id);}
+ for(const x of d.audit)ok(id(x.id)&&str(x.at,40)&&str(x.action,80)&&str(x.entity,80)&&str(x.recordId,80),'Histórico inválido.');
  const clients=new Set(d.clients.map(x=>x.id)),people=new Set(d.freelancers.map(x=>x.id)),contracts=new Map(d.contracts.map(x=>[x.id,x]));
  for(const x of d.clients)ok(str(x.name,160)&&x.name.trim()&&str(x.phone,80)&&str(x.email,200)&&str(x.notes,4000),'Cliente inválido.');
  for(const x of d.freelancers)ok(str(x.name,160)&&x.name.trim()&&str(x.role,120)&&str(x.phone,80)&&cash(x.rate)&&str(x.notes,4000),'Freelancer inválido.');
@@ -26,11 +30,14 @@ export function validateManagement(d){
   ok(clients.has(x.clientId)&&str(x.plan,200)&&x.plan.trim()&&cash(x.amount,1)&&validDate(x.signedOn)&&validDate(x.eventDate)&&validDate(x.endDate)&&validTime(x.start)&&validTime(x.end)&&x.eventDate+'T'+x.start<x.endDate+'T'+x.end&&str(x.location,500)&&str(x.notes,8000)&&['lead','confirmed','completed','cancelled'].includes(x.status),'Contrato inválido: confira cliente, valor, datas e horários.');
   ok(list(x.team,100)&&new Set(x.team.map(t=>t.id)).size===x.team.length&&x.team.every(t=>people.has(t.id)&&cash(t.rate)),'Equipe inválida.');
   ok(list(x.installments,120)&&x.installments.length&&new Set(x.installments.map(p=>p.id)).size===x.installments.length&&x.installments.every(p=>id(p.id)&&validDate(p.due)&&cash(p.amount,1)&&['boleto','pix','cartao','dinheiro','transferencia','outro'].includes(p.method))&&x.installments.reduce((a,p)=>a+p.amount,0)===x.amount,'As parcelas devem somar o valor do contrato.');
+  if(x.center!==undefined)ok(Object.hasOwn(centers,x.center),'Centro inválido.');if(x.production!==undefined)ok(Object.hasOwn(stages,x.production),'Etapa inválida.');if(x.deliveryDue)ok(validDate(x.deliveryDue),'Prazo inválido.');if(x.productionNotes!==undefined)ok(str(x.productionNotes,4000),'Observações inválidas.');
   for(const p of x.installments){if(p.interCode){ok(p.method==='boleto'&&typeof p.interCode==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.interCode)&&!interCodes.has(p.interCode.toLowerCase()),'Código Inter inválido ou já vinculado a outra parcela.');interCodes.add(p.interCode.toLowerCase());}for(const k of ['interStatus','interReview','interCheckedAt'])if(p[k]!==undefined)ok(str(p[k],500),'Registro de conciliação inválido.');}
  }
  for(const x of d.expenses)ok(Object.hasOwn(categories,x.category)&&str(x.description,500)&&x.description.trim()&&cash(x.amount,1)&&validDate(x.due)&&(!x.paidOn||validDate(x.paidOn))&&(!x.contractId||contracts.has(x.contractId))&&(!x.freelancerId||people.has(x.freelancerId)),'Despesa inválida.');
+ for(const x of d.expenses){if(x.center!==undefined)ok(Object.hasOwn(centers,x.center),'Centro inválido.');if(x.paymentMethod!==undefined)ok(str(x.paymentMethod,80),'Forma inválida.');if(x.reference!==undefined)ok(str(x.reference,500),'Referência inválida.');}
+ for(const x of [...d.receipts,...d.expenses,...d.otherIncome])if(x.voidedOn)ok(validDate(x.voidedOn)&&(!x.date||x.voidedOn>=x.date)&&(!x.paidOn||x.voidedOn>=x.paidOn),'Estorno inválido.');
  const sums=new Map();
- for(const x of d.receipts){const p=contracts.get(x.contractId)?.installments.find(p=>p.id===x.installmentId);ok(p&&cash(x.amount,1)&&validDate(x.date)&&str(x.notes,500)&&(!x.source||x.source==='inter'),'Recebimento inválido.');const key=x.contractId+'/'+x.installmentId;const sum=(sums.get(key)||0)+x.amount;ok(sum<=p.amount,'Recebimentos acima do valor da parcela.');sums.set(key,sum);}
+ for(const x of d.receipts){const p=contracts.get(x.contractId)?.installments.find(p=>p.id===x.installmentId);ok(p&&cash(x.amount,1)&&validDate(x.date)&&str(x.notes,500)&&(!x.source||x.source==='inter'),'Recebimento inválido.');const key=x.contractId+'/'+x.installmentId;const sum=(sums.get(key)||0)+(x.voidedOn?0:x.amount);ok(sum<=p.amount,'Recebimentos acima do valor da parcela.');sums.set(key,sum);}
  return d;
 }
 export function schedule(amount,count,first,method){
@@ -39,20 +46,22 @@ export function schedule(amount,count,first,method){
  return Array.from({length:count},(_,i)=>{const dt=new Date(Date.UTC(y,m-1+i,1));const end=new Date(Date.UTC(dt.getUTCFullYear(),dt.getUTCMonth()+1,0)).getUTCDate();dt.setUTCDate(Math.min(day,end));return {due:dt.toISOString().slice(0,10),amount:Math.floor(amount/count)+(i<amount%count?1:0),method};});
 }
 export const booked=x=>['confirmed','completed'].includes(x.status);
-export function paidFor(d,c,p){return d.receipts.filter(r=>r.contractId===c&&r.installmentId===p).reduce((a,r)=>a+r.amount,0);}
-export function monthSummary(d,month,today,photos={days:[]}){
+export function paidFor(d,c,p){return d.receipts.filter(r=>!r.voidedOn&&r.contractId===c&&r.installmentId===p).reduce((a,r)=>a+r.amount,0);}
+export function monthSummary(d,month,today){
  const sum=(a,key='amount')=>a.reduce((s,x)=>s+x[key],0), inMonth=v=>v&&v.slice(0,7)===month;
- const serviceIncome=sum(d.receipts.filter(x=>inMonth(x.date))),photoIncome=sum((photos.days||[]).filter(x=>inMonth(x.date))),income=serviceIncome+photoIncome,paid=d.expenses.filter(x=>inMonth(x.paidOn)),out=sum(paid),salary=sum(paid.filter(x=>x.category==='salary')),operating=out-salary;
+ const net=(rows,dateKey,predicate=()=>true)=>sum(rows.filter(x=>predicate(x)&&inMonth(x[dateKey])))-sum(rows.filter(x=>predicate(x)&&x[dateKey]&&inMonth(x.voidedOn)));
+ const serviceIncome=net(d.receipts,'date'),otherIncome=net(d.otherIncome||[],'date'),income=serviceIncome+otherIncome,out=net(d.expenses,'paidOn'),salary=net(d.expenses,'paidOn',x=>x.category==='salary'),operating=out-salary;
  const sold=sum(d.contracts.filter(x=>booked(x)&&inMonth(x.signedOn)));
  const all=d.contracts.filter(x=>booked(x)).flatMap(c=>c.installments.map(p=>({...p,contractId:c.id,remaining:p.amount-paidFor(d,c.id,p.id)})));
  const pending=all.filter(x=>x.remaining>0),receivable=sum(pending,'remaining'),due=sum(pending.filter(x=>inMonth(x.due)),'remaining'),overdue=sum(pending.filter(x=>x.due<today),'remaining');
- const payables=d.expenses.filter(x=>!x.paidOn), payable=sum(payables.filter(x=>inMonth(x.due))),totalPayable=sum(payables);
+ const payables=d.expenses.filter(x=>!x.paidOn&&!x.voidedOn), payable=sum(payables.filter(x=>inMonth(x.due))),totalPayable=sum(payables);
  const reserve=Math.round(income*d.settings.reserve/100),provision=Math.round(income*d.settings.provision/100),salaryGap=Math.max(0,d.settings.salary-salary);
- const fixedPaid=sum(paid.filter(x=>['adobe','traffic','das','hosting','fixed'].includes(x.category)));
+ const fixedPaid=net(d.expenses,'paidOn',x=>['adobe','traffic','das','hosting','fixed'].includes(x.category));
  const fixedGap=Math.max(0,d.settings.fixed-fixedPaid);
- const cashBalance=d.settings.openingBalance+sum(d.receipts.filter(x=>x.date<=today))+sum((photos.days||[]).filter(x=>x.date<=today))-sum(d.expenses.filter(x=>x.paidOn&&x.paidOn<=today));
+ const cumulative=(rows,key)=>sum(rows.filter(x=>x[key]&&x[key]<=today))-sum(rows.filter(x=>x[key]&&x.voidedOn&&x.voidedOn<=today));
+ const cashBalance=d.settings.openingBalance+cumulative(d.receipts,'date')+cumulative(d.otherIncome||[],'date')-cumulative(d.expenses,'paidOn');
  const teamBudget=d.contracts.filter(x=>booked(x)&&inMonth(x.eventDate)).reduce((s,x)=>s+sum(x.team,'rate'),0);
- return {income,serviceIncome,photoIncome,sold,out,salary,operating,cashResult:income-out,operatingResult:income-operating,receivable,due,overdue,payable,totalPayable,reserve,provision,salaryGap,fixedGap,available:income-out-reserve-provision-salaryGap-fixedGap,cashBalance,teamBudget,byCategory:Object.fromEntries(Object.keys(categories).map(k=>[k,sum(paid.filter(x=>x.category===k))]))};
+ return {income,serviceIncome,otherIncome,sold,out,salary,operating,cashResult:income-out,operatingResult:income-operating,receivable,due,overdue,payable,totalPayable,reserve,provision,salaryGap,fixedGap,available:income-out-reserve-provision-salaryGap-fixedGap,cashBalance,teamBudget,byCategory:Object.fromEntries(Object.keys(categories).map(k=>[k,net(d.expenses,'paidOn',x=>x.category===k)]))};
 }
 export function occupiedDates(d,month){
  const counts={};
@@ -62,11 +71,11 @@ export function occupiedDates(d,month){
 export function teamConflict(d,c){return d.contracts.filter(x=>x.id!==c.id&&booked(x)&&booked(c)&&x.eventDate+'T'+x.start<c.endDate+'T'+c.end&&c.eventDate+'T'+c.start<x.endDate+'T'+x.end&&x.team.some(t=>c.team.some(u=>u.id===t.id)));}
 
 export function contractSummary(d,c){
- const expenses=d.expenses.filter(x=>x.contractId===c.id),sum=rows=>rows.reduce((s,x)=>s+x.amount,0);
+ const expenses=d.expenses.filter(x=>!x.voidedOn&&x.contractId===c.id),sum=rows=>rows.reduce((s,x)=>s+x.amount,0);
  const assigned=new Set(c.team.map(t=>t.id));
  const teamBudget=c.team.reduce((s,t)=>s+Math.max(t.rate,sum(expenses.filter(x=>x.category==='freelancer'&&x.freelancerId===t.id))),0)+sum(expenses.filter(x=>x.category==='freelancer'&&!assigned.has(x.freelancerId)));
  const direct=teamBudget+sum(expenses.filter(x=>!['freelancer','salary','adobe','traffic','das','hosting','fixed','fees'].includes(x.category)));
- const received=sum(d.receipts.filter(x=>x.contractId===c.id)),paid=sum(expenses.filter(x=>x.paidOn));
+ const received=sum(d.receipts.filter(x=>!x.voidedOn&&x.contractId===c.id)),paid=sum(expenses.filter(x=>x.paidOn));
  const salary=Math.round(d.settings.salary/d.settings.monthlyContracts),fixed=Math.round(d.settings.fixed/d.settings.monthlyContracts);
  const base=direct+salary+fixed, reserve=Math.round(c.amount*d.settings.reserve/100),provision=Math.round(c.amount*d.settings.provision/100),result=c.amount-base-reserve-provision;
  const targetPrice=Math.ceil(base/(1-(d.settings.reserve+d.settings.provision+d.settings.profit)/100));
@@ -75,9 +84,49 @@ export function contractSummary(d,c){
 
 export function freelancerPayments(d,month){
  return d.contracts.filter(booked).flatMap(c=>c.team.map(t=>{
-  const expenses=d.expenses.filter(x=>x.category==='freelancer'&&x.contractId===c.id&&x.freelancerId===t.id);
+  const expenses=d.expenses.filter(x=>!x.voidedOn&&x.category==='freelancer'&&x.contractId===c.id&&x.freelancerId===t.id);
   const paid=expenses.filter(x=>x.paidOn).reduce((s,x)=>s+x.amount,0);
   const pending=expenses.filter(x=>!x.paidOn).reduce((s,x)=>s+x.amount,0);
   return {c,t,paid,pending,remaining:Math.max(0,t.rate-paid),status:paid>=t.rate?'paid':paid>0?'partial':'pending',expenses};
  })).filter(x=>x.c.eventDate.slice(0,7)===month||x.remaining>0||x.expenses.some(e=>e.paidOn?.slice(0,7)===month));
+}
+
+export const centers={photo:'Fotografia',video:'Filmagem',story:'Storymaker',combo:'Fotografia + filmagem',other:'Outros serviços',general:'Geral / não alocado'};
+export const stages={waiting:'Aguardando evento',editing:'Em edição',approval:'Aguardando aprovação',delivered:'Entregue'};
+export const centerFor=c=>c?.center||(/story/i.test(c?.plan||'')?'story':['romance','eternidade'].includes(c?.catalog)?'photo':['harmonia','legado'].includes(c?.catalog)?'combo':['highlights','essencial','promessa'].includes(c?.catalog)?'video':'general');
+export function syncTeamExpenses(d,uid,today){
+ for(const c of d.contracts){
+  const targets=new Map(booked(c)?c.team.map(t=>[t.id,t.rate]):[]);
+  const rows=d.expenses.filter(x=>!x.voidedOn&&x.category==='freelancer'&&x.contractId===c.id&&x.freelancerId);
+  for(const fid of new Set([...targets.keys(),...rows.map(x=>x.freelancerId)])){
+   const group=rows.filter(x=>x.freelancerId===fid),paid=group.filter(x=>x.paidOn).reduce((s,x)=>s+x.amount,0),pending=group.filter(x=>!x.paidOn),remaining=Math.max(0,(targets.get(fid)||0)-paid);
+   const manual=pending.filter(x=>!x.teamAuto).reduce((s,x)=>s+x.amount,0),auto=pending.filter(x=>x.teamAuto),need=Math.max(0,remaining-manual);
+   if(need&&auto.length){auto[0].amount=need;auto[0].due=c.eventDate;for(const x of auto.slice(1))x.voidedOn=today;}
+   else if(need)d.expenses.push({id:uid(),description:'Cachê · '+(d.freelancers.find(f=>f.id===fid)?.name||'Equipe')+' · '+c.plan,category:'freelancer',amount:need,due:c.eventDate,paidOn:'',contractId:c.id,freelancerId:fid,teamAuto:true});
+   else for(const x of auto)x.voidedOn=today;
+  }
+ }
+ return d;
+}
+export function forecast(d,start,today,count=6){
+ const base=new Date(start+'-01T00:00:00Z');let balance=monthSummary(d,today.slice(0,7),today).cashBalance;
+ return Array.from({length:count},(_,i)=>{const month=new Date(Date.UTC(base.getUTCFullYear(),base.getUTCMonth()+i,1)).toISOString().slice(0,7);
+ const inMonth=v=>v&&v.slice(0,7)===month,receipts=d.contracts.filter(booked).flatMap(c=>c.installments.map(p=>({...p,remaining:p.amount-paidFor(d,c.id,p.id)}))).filter(p=>p.remaining>0&&(inMonth(p.due)||(i===0&&p.due<start+'-01')));
+ const expenses=d.expenses.filter(x=>!x.paidOn&&!x.voidedOn&&(inMonth(x.due)||(i===0&&x.due<start+'-01')));
+ const income=receipts.reduce((s,x)=>s+x.remaining,0),out=expenses.reduce((s,x)=>s+x.amount,0),fixed=expenses.filter(x=>['adobe','traffic','das','hosting','fixed'].includes(x.category)).reduce((s,x)=>s+x.amount,0),salary=expenses.filter(x=>x.category==='salary').reduce((s,x)=>s+x.amount,0);
+ const actual=monthSummary(d,month,today),planned=out+Math.max(0,d.settings.fixed-fixed-actual.byCategory.adobe-actual.byCategory.traffic-actual.byCategory.das-actual.byCategory.hosting-actual.byCategory.fixed)+Math.max(0,d.settings.salary-salary-actual.salary);
+ balance+=income-planned;return {month,income,out:planned,balance};
+ });
+}
+export function centerSummary(d,month){
+ const rows=Object.fromEntries(Object.keys(centers).map(k=>[k,{center:k,income:0,out:0}]));
+ const inMonth=v=>v&&v.slice(0,7)===month,contract=id=>d.contracts.find(c=>c.id===id);
+ for(const x of d.receipts){const r=rows[centerFor(contract(x.contractId))];if(inMonth(x.date))r.income+=x.amount;if(inMonth(x.voidedOn))r.income-=x.amount;}
+ for(const x of d.otherIncome||[]){const r=rows[x.center];if(inMonth(x.date))r.income+=x.amount;if(inMonth(x.voidedOn))r.income-=x.amount;}
+ for(const x of d.expenses){const r=rows[x.center||centerFor(contract(x.contractId))];if(inMonth(x.paidOn))r.out+=x.amount;if(x.paidOn&&inMonth(x.voidedOn))r.out-=x.amount;}
+ return Object.values(rows).map(r=>({...r,result:r.income-r.out}));
+}
+export function availabilityIndex(d){
+ const days={};for(const c of d.contracts.filter(booked)){let day=new Date(c.eventDate+'T00:00:00Z');for(let i=0;i<366&&day.toISOString().slice(0,10)<=c.endDate;i++,day.setUTCDate(day.getUTCDate()+1)){const key=day.toISOString().slice(0,10);if(key===c.endDate&&c.end==='00:00')continue;days[key]=(days[key]||0)+1;}}
+ return Object.fromEntries(Object.entries(days).filter(([,n])=>n>=d.settings.capacity).map(([key])=>[key,'busy']));
 }
