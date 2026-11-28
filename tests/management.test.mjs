@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict,contractSummary} from '../public/admin/management-model.js';
+import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict,contractSummary,standardSchedule,firstBoletoDate,maxBoletoInstallments,entryProgress,confirmPaidEntries,receiptMethod} from '../public/admin/management-model.js';
 test('parcelas preservam centavos e vencimento no último dia do mês',()=>{
  const p=schedule(10001,3,'2027-01-31','boleto');
  assert.deepEqual(p.map(x=>x.due),['2027-01-31','2027-02-28','2027-03-31']);
@@ -21,4 +21,30 @@ test('venda, recebimento parcial, despesas e capacidade não se confundem',()=>{
  assert.equal(teamConflict(d,{...c,id:'b'}).length,1);
  d.settings.capacity=2;assert.deepEqual(occupiedDates(d,'2027-01'),{});
  d.receipts[0].amount=250000;assert.throws(()=>validateManagement(d));
+});
+
+test('condição padrão: entrada de 30%, saldo até 10 boletos e vencimentos limitados',()=>{
+ const signed='2026-11-28',event='2027-04-10';
+ assert.equal(firstBoletoDate(signed,event),'2026-12-28');
+ assert.equal(maxBoletoInstallments('2026-12-28',event,signed),4);
+ assert.equal(maxBoletoInstallments('2026-12-10',event,signed),5);
+ const rows=standardSchedule(619000,signed,event,5,'2026-12-10','pix');
+ assert.equal(rows[0].amount,185700);assert.equal(rows[1].amount,86660);assert.equal(rows.at(-1).due,event);
+ assert.throws(()=>standardSchedule(619000,signed,event,6,'2026-12-10','pix'));
+ assert.throws(()=>standardSchedule(619000,signed,'2028-04-10',11,'2026-12-10','pix'));
+ assert.equal(standardSchedule(249001,signed,event,5,'2026-12-10','cartao').reduce((s,x)=>s+x.amount,0),249001);
+ const soon='2026-12-01';assert.equal(standardSchedule(100000,signed,soon,1,firstBoletoDate(signed,soon))[1].due,soon);
+});
+test('entrada manual parcial e integral; confirmação só sem conflito de capacidade',()=>{
+ const d=blank(),signed='2026-11-28',event='2027-04-10';d.clients.push({id:'c',name:'Cliente',phone:'',email:'',notes:''});
+ const c={id:'a',clientId:'c',plan:'Legado',amount:619000,signedOn:signed,eventDate:event,endDate:event,start:'16:00',end:'22:00',location:'',notes:'',status:'awaiting_entry',paymentPlan:'standard',team:[],installments:standardSchedule(619000,signed,event,5,'2026-12-10').map((p,i)=>({...p,id:'p'+i}))};
+ d.contracts.push(c);validateManagement(d);assert.equal(confirmPaidEntries(d).confirmed.length,0);
+ d.receipts.push({id:'r1',contractId:'a',installmentId:'p0',date:signed,amount:100000,notes:'',source:'manual',method:'pix'});
+ assert.equal(entryProgress(d,c).remaining,85700);assert.equal(confirmPaidEntries(d).confirmed.length,0);
+ d.receipts.push({id:'r2',contractId:'a',installmentId:'p0',date:signed,amount:85700,notes:'',source:'manual',method:'cartao'});
+ validateManagement(d);assert.deepEqual(confirmPaidEntries(d).confirmed,['a']);assert.equal(receiptMethod(d,d.receipts[1]),'cartao');
+ assert.equal(monthSummary(d,'2026-11',signed).income,185700);assert.equal(monthSummary(d,'2026-11',signed).receivable,433300);
+ d.receipts.push({id:'r3',contractId:'a',installmentId:'p0',date:signed,amount:1,notes:'',source:'manual',method:'pix'});assert.throws(()=>validateManagement(d));d.receipts.pop();
+ const b={...c,id:'b',status:'awaiting_entry',installments:c.installments.map((p,i)=>({...p,id:'q'+i}))};d.contracts.push(b);
+ d.receipts.push({id:'r4',contractId:'b',installmentId:'q0',date:signed,amount:185700,notes:'',source:'manual',method:'pix'});validateManagement(d);assert.deepEqual(confirmPaidEntries(d).review,['b']);assert.equal(b.status,'awaiting_entry');
 });

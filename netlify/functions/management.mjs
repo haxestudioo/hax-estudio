@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {store} from '../lib/storage.mjs';
 import {authenticated,sameOrigin,json,encrypt,decrypt,env} from '../lib/security.mjs';
-import {blank,validateManagement,availabilityIndex,syncTeamExpenses,teamConflict,booked,validatePaymentTerms,entryProgress,confirmPaidEntries} from '../../public/admin/management-model.js';
+import {blank,validateManagement,availabilityIndex,syncTeamExpenses,teamConflict,booked,validatePaymentTerms,entryProgress,confirmPaidEntries,dateCapacityConflict} from '../../public/admin/management-model.js';
 export const managementKey='private-management-v1';
 const key=()=>env('MANAGEMENT_ENCRYPTION_KEY')||env('ADMIN_SESSION_SECRET');
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -37,6 +37,7 @@ export async function writeManagement(storage,data,revision,{action='',restore=f
   if(!previous||previous.eventDate!==c.eventDate||JSON.stringify(previous.installments)!==JSON.stringify(c.installments))validatePaymentTerms(c);
   // Historical contracts remain intact; a new reservation requires the deposit.
   if(c.paymentPlan==='standard'&&booked(c)&&!booked(previous||{})&&entryProgress(data,c)?.remaining!==0)throw Error('Registre a entrada de 30% antes de confirmar a reserva.');
+  if(c.paymentPlan==='standard'&&booked(c)&&!booked(previous||{})&&dateCapacityConflict(data,c))throw Error('Capacidade da agenda atingida. Mantenha aguardando entrada e revise a disponibilidade.');
  }
  for(const c of data.contracts)if(booked(c)&&teamConflict(data,c).length)throw Error('Conflito de escala de freelancer.');
  for(const x of [...data.receipts,...data.expenses,...data.otherIncome])if([x.date,x.paidOn,x.voidedOn].some(v=>v&&v>day()))throw Error('Movimento financeiro futuro não permitido.');
