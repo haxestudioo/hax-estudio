@@ -27,7 +27,7 @@ export function validateManagement(d){
  for(const x of d.clients)ok(str(x.name,160)&&x.name.trim()&&str(x.phone,80)&&str(x.email,200)&&str(x.notes,4000),'Cliente inválido.');
  for(const x of d.freelancers)ok(str(x.name,160)&&x.name.trim()&&str(x.role,120)&&str(x.phone,80)&&cash(x.rate)&&str(x.notes,4000),'Freelancer inválido.');
  for(const x of d.contracts){
-  ok(clients.has(x.clientId)&&str(x.plan,200)&&x.plan.trim()&&cash(x.amount,1)&&validDate(x.signedOn)&&validDate(x.eventDate)&&validDate(x.endDate)&&validTime(x.start)&&validTime(x.end)&&x.eventDate+'T'+x.start<x.endDate+'T'+x.end&&str(x.location,500)&&str(x.notes,8000)&&['lead','confirmed','completed','cancelled'].includes(x.status),'Contrato inválido: confira cliente, valor, datas e horários.');
+  ok(clients.has(x.clientId)&&str(x.plan,200)&&x.plan.trim()&&cash(x.amount,1)&&validDate(x.signedOn)&&validDate(x.eventDate)&&validDate(x.endDate)&&validTime(x.start)&&validTime(x.end)&&x.eventDate+'T'+x.start<x.endDate+'T'+x.end&&(Date.parse(x.endDate)-Date.parse(x.eventDate))/86400000<=365&&str(x.location,500)&&str(x.notes,8000)&&['lead','confirmed','completed','cancelled'].includes(x.status),'Contrato inválido: confira cliente, valor, datas e horários.');
   ok(list(x.team,100)&&new Set(x.team.map(t=>t.id)).size===x.team.length&&x.team.every(t=>people.has(t.id)&&cash(t.rate)),'Equipe inválida.');
   ok(list(x.installments,120)&&x.installments.length&&new Set(x.installments.map(p=>p.id)).size===x.installments.length&&x.installments.every(p=>id(p.id)&&validDate(p.due)&&cash(p.amount,1)&&['boleto','pix','cartao','dinheiro','transferencia','outro'].includes(p.method))&&x.installments.reduce((a,p)=>a+p.amount,0)===x.amount,'As parcelas devem somar o valor do contrato.');
   if(x.center!==undefined)ok(Object.hasOwn(centers,x.center),'Centro inválido.');if(x.production!==undefined)ok(Object.hasOwn(stages,x.production),'Etapa inválida.');if(x.deliveryDue)ok(validDate(x.deliveryDue),'Prazo inválido.');if(x.productionNotes!==undefined)ok(str(x.productionNotes,4000),'Observações inválidas.');
@@ -55,7 +55,7 @@ export function monthSummary(d,month,today){
  const all=d.contracts.filter(x=>booked(x)).flatMap(c=>c.installments.map(p=>({...p,contractId:c.id,remaining:p.amount-paidFor(d,c.id,p.id)})));
  const pending=all.filter(x=>x.remaining>0),receivable=sum(pending,'remaining'),due=sum(pending.filter(x=>inMonth(x.due)),'remaining'),overdue=sum(pending.filter(x=>x.due<today),'remaining');
  const payables=d.expenses.filter(x=>!x.paidOn&&!x.voidedOn), payable=sum(payables.filter(x=>inMonth(x.due))),totalPayable=sum(payables);
- const reserve=Math.round(income*d.settings.reserve/100),provision=Math.round(income*d.settings.provision/100),salaryGap=Math.max(0,d.settings.salary-salary);
+ const reserve=Math.round(Math.max(0,income)*d.settings.reserve/100),provision=Math.round(Math.max(0,income)*d.settings.provision/100),salaryGap=Math.max(0,d.settings.salary-salary);
  const fixedPaid=net(d.expenses,'paidOn',x=>['adobe','traffic','das','hosting','fixed'].includes(x.category));
  const fixedGap=Math.max(0,d.settings.fixed-fixedPaid);
  const cumulative=(rows,key)=>sum(rows.filter(x=>x[key]&&x[key]<=today))-sum(rows.filter(x=>x[key]&&x.voidedOn&&x.voidedOn<=today));
@@ -101,7 +101,7 @@ export function syncTeamExpenses(d,uid,today){
   for(const fid of new Set([...targets.keys(),...rows.map(x=>x.freelancerId)])){
    const group=rows.filter(x=>x.freelancerId===fid),paid=group.filter(x=>x.paidOn).reduce((s,x)=>s+x.amount,0),pending=group.filter(x=>!x.paidOn),remaining=Math.max(0,(targets.get(fid)||0)-paid);
    const manual=pending.filter(x=>!x.teamAuto).reduce((s,x)=>s+x.amount,0),auto=pending.filter(x=>x.teamAuto),need=Math.max(0,remaining-manual);
-   if(need&&auto.length){auto[0].amount=need;auto[0].due=c.eventDate;for(const x of auto.slice(1))x.voidedOn=today;}
+   if(need&&auto.length){auto[0].amount=need;for(const x of auto.slice(1))x.voidedOn=today;}
    else if(need)d.expenses.push({id:uid(),description:'Cachê · '+(d.freelancers.find(f=>f.id===fid)?.name||'Equipe')+' · '+c.plan,category:'freelancer',amount:need,due:c.eventDate,paidOn:'',contractId:c.id,freelancerId:fid,teamAuto:true});
    else for(const x of auto)x.voidedOn=today;
   }

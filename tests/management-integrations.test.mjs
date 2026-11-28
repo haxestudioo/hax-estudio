@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blank,monthSummary,freelancerPayments,validateManagement} from '../public/admin/management-model.js';
-import {aggregatePhotos} from '../netlify/lib/management-photos.mjs';
+import {blank,monthSummary,freelancerPayments,validateManagement,syncTeamExpenses,forecast,centerSummary,availabilityIndex,paidFor} from '../public/admin/management-model.js';
 import {applyInter,webhookCodes,webhookAuthorized,pendingInter} from '../netlify/lib/inter-reconcile.mjs';
 import {handleWebhook} from '../netlify/functions/inter-webhook.mjs';
 function fixture(){
@@ -10,10 +9,8 @@ function fixture(){
  const c={id:'a',clientId:'c',plan:'Romance',amount:249000,signedOn:'2026-11-28',eventDate:'2027-01-01',endDate:'2027-01-02',start:'18:00',end:'01:00',location:'',notes:'',status:'confirmed',team:[{id:'f',rate:60000}],installments:[{id:'p',due:'2026-12-10',amount:249000,method:'boleto',interCode:'123e4567-e89b-12d3-a456-426614174000'}]};
  d.contracts.push(c);return {d,c,p:c.installments[0]};
 }
-test('HAX Fotos: data de confirmação de Brasília, pendências e estornos separados',()=>{
- const photos=aggregatePhotos([{status:'approved',total_cents:2000,paid_at:'2026-12-01T01:00:00Z'},{status:'pending',total_cents:500,paid_at:null},{status:'refunded',total_cents:300,paid_at:'2026-12-01T03:00:00Z'}]);
- assert.deepEqual(photos.days,[{date:'2026-11-30',amount:2000,count:1}]);assert.equal(photos.exceptions.length,1);
- const s=monthSummary(blank(),'2026-11','2026-12-02',photos);assert.equal(s.photoIncome,2000);assert.equal(s.income,2000);
+test('Receitas avulsas independentes de Supabase e estorno no mês real',()=>{
+ const d=blank();d.otherIncome.push({id:'x',date:'2026-11-30',amount:30000,description:'Venda avulsa',center:'photo',voidedOn:'2026-12-01'});validateManagement(d);assert.equal(monthSummary(d,'2026-11','2026-12-02').income,30000);assert.equal(monthSummary(d,'2026-12','2026-12-02').income,-30000);assert.equal(monthSummary(d,'2026-12','2026-12-02').cashBalance,0);
 });
 test('Inter: baixa exata e idempotente; divergência exige revisão',()=>{
  const {d,c,p}=fixture(),r={cobranca:{codigoSolicitacao:p.interCode,situacao:'RECEBIDO',valorTotalRecebido:'2490.00',valorNominal:'2490.00',dataSituacao:'2026-12-10'}};
@@ -49,4 +46,17 @@ test('webhook ignora chamadas não autorizadas, ambientes de teste e estados irr
  assert.equal((await handleWebhook(req({situacao:'A_RECEBER'}),ctx,deps)).status,204);assert.equal(calls,0);
  assert.equal((await handleWebhook(req([r,r]),ctx,deps)).status,204);assert.equal(calls,1);
  fail=true;assert.equal((await handleWebhook(req(r),ctx,deps)).status,503);
+});
+
+test('compromissos automáticos e pagamento parcial sem duplicação',()=>{
+ const {d,c}=fixture();let n=0;const sync=()=>syncTeamExpenses(d,()=>String(++n),'2026-11-28');
+ sync();sync();assert.equal(d.expenses.length,1);assert.equal(d.expenses[0].amount,60000);
+ d.expenses[0].amount=20000;d.expenses[0].paidOn='2026-11-28';sync();assert.equal(d.expenses.find(x=>!x.paidOn).amount,40000);
+ c.status='cancelled';sync();assert.equal(d.expenses.filter(x=>!x.paidOn&&!x.voidedOn).length,0);assert.equal(d.expenses[0].amount,20000);
+});
+test('projeção, centro de atividade, agenda',()=>{
+ const {d,c}=fixture();c.center='photo';syncTeamExpenses(d,()=> 'team','2026-11-28');
+ assert.equal(forecast(d,'2026-11','2026-11-28')[1].income,249000);
+ assert.equal(availabilityIndex(d)['2027-01-01'],'busy');
+ d.otherIncome.push({id:'x',date:'2026-11-28',amount:25000,description:'Extra',center:'photo'});assert.equal(centerSummary(d,'2026-11').find(x=>x.center==='photo').income,25000);
 });
