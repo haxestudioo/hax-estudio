@@ -1,33 +1,86 @@
+import {randomUUID} from 'node:crypto';
 import {store} from '../lib/storage.mjs';
-import {authenticated,sameOrigin,json,encrypt,decrypt} from '../lib/security.mjs';
-import {blank,validateManagement} from '../../public/admin/management-model.js';
-import {readPhotoRevenue} from '../lib/management-photos.mjs';
+import {authenticated,sameOrigin,json,encrypt,decrypt,env} from '../lib/security.mjs';
+import {blank,validateManagement,availabilityIndex,syncTeamExpenses,teamConflict,booked} from '../../public/admin/management-model.js';
 export const managementKey='private-management-v1';
+const key=()=>env('MANAGEMENT_ENCRYPTION_KEY')||env('ADMIN_SESSION_SECRET');
+const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+function unpack(raw){if(!raw)return blank();return validateManagement(decrypt(raw.private||raw,raw.private?(raw.keyType==='dedicated'?key():env('ADMIN_SESSION_SECRET')):env('ADMIN_SESSION_SECRET')));}
+function pack(data){return {private:encrypt(data,key()),keyType:env('MANAGEMENT_ENCRYPTION_KEY')?'dedicated':'session'};}
 export async function readManagement(storage){
  const saved=await storage.getWithMetadata(managementKey,{type:'json'});
- return {data:saved?.data?validateManagement(decrypt(saved.data)):blank(),revision:saved?.etag||'initial'};
+ return {data:unpack(saved?.data),revision:saved?.etag||'initial'};
 }
-export async function writeManagement(storage,data,revision){
+function changes(old,next,action){
+ const history=[...(old.audit||[])],at=new Date().toISOString();
+ for(const entity of ['clients','freelancers','contracts','expenses','receipts','otherIncome']){
+  const before=new Map((old[entity]||[]).map(x=>[x.id,x])),after=new Map((next[entity]||[]).map(x=>[x.id,x]));
+  for(const id of new Set([...before.keys(),...after.keys()])){
+   const a=before.get(id),b=after.get(id);if(JSON.stringify(a)===JSON.stringify(b))continue;
+   history.push({id:randomUUID(),at,action:b?.voidedOn&&!a?.voidedOn?'estorno':action||(!a?'criação':!b?'exclusão':'alteração'),entity,recordId:id,before:a||null,after:b||null});
+  }
+ }
+ if(JSON.stringify(old.settings)!==JSON.stringify(next.settings))history.push({id:randomUUID(),at,action:'alteração',entity:'settings',recordId:'settings',before:old.settings,after:next.settings});
+ return history.slice(-500);
+}
+export async function writeManagement(storage,data,revision,{action='',restore=false}={}){
+ const old=await readManagement(storage);if(old.revision!==revision)throw Error('Outro acesso alterou os dados. Recarregue antes de tentar novamente.');
  validateManagement(data);
- if(typeof revision!=='string'||!revision)throw Error('Recarregue os dados.');
- const saved=await storage.setJSON(managementKey,encrypt(data),revision==='initial'?{onlyIfNew:true}:{onlyIfMatch:revision});
+ if(!restore){for(const entity of ['receipts','expenses','otherIncome'])for(const r of old.data[entity]||[]){
+  if(entity==='expenses'&&!r.paidOn)continue;
+  const n=data[entity].find(x=>x.id===r.id);
+  if(!n||JSON.stringify({...r,voidedOn:undefined})!==JSON.stringify({...n,voidedOn:undefined})||(r.voidedOn&&r.voidedOn!==n.voidedOn))throw Error('Lançamento realizado é permanente. Use estorno e novo lançamento.');
+  if(r.source==='inter'&&r.voidedOn!==n.voidedOn)throw Error('Baixa Inter exige revisão bancária.');
+ }}
+ for(const c of data.contracts)if(booked(c)&&teamConflict(data,c).length)throw Error('Conflito de escala de freelancer.');
+ for(const x of [...data.receipts,...data.expenses,...data.otherIncome])if([x.date,x.paidOn,x.voidedOn].some(v=>v&&v>day()))throw Error('Movimento financeiro futuro não permitido.');
+ data.audit=changes(old.data,data,action);validateManagement(data);
+ const next=availabilityIndex(data);
+ const saved=await storage.setJSON(managementKey,pack(data),revision==='initial'?{onlyIfNew:true}:{onlyIfMatch:revision});
  if(!saved.modified)throw Error('Outro acesso alterou os dados. Recarregue antes de tentar novamente.');
+ try{await storage.setJSON('management-availability-v2',{ready:true,days:next,revision:saved.etag});}catch{console.warn('Índice de agenda indisponível; revisar no próximo salvamento.');}
  return saved.etag;
+}
+export async function publicAvailability(storage){
+ const index=await storage.get('management-availability-v2',{type:'json'});
+ const meta=await storage.getMetadata(managementKey);
+ if(!meta)return {};
+ if(index?.ready&&index.revision===meta.etag)return index.days;
+ return null;
+}
+export async function backupManagement(storage){
+ const current=await storage.getWithMetadata(managementKey,{type:'json'});
+ if(!current?.data)return;
+ const week=new Date().toISOString().slice(0,10);
+ await storage.setJSON('management-backup-'+week,{at:new Date().toISOString(),revision:current.etag,encrypted:current.data},{onlyIfNew:true});
+ // 7 dias de backups, sem consulta a serviços externos.
+ const cutoff=new Date(Date.now()-7*86400000).toISOString().slice(0,10);
+ const list=await storage.list({prefix:'management-backup-'});
+ for(const row of list.blobs||[])if(row.key.slice('management-backup-'.length)<cutoff)await storage.delete(row.key);
 }
 export default async(req,context)=>{
  if(!authenticated(req))return json({error:'Entre no painel.'},401);
  try{
   const storage=store(context);
-  if(req.method==='GET'){const result=await readManagement(storage);return json({...result,photos:await readPhotoRevenue()});}
+  if(req.method==='GET'){
+   const action=new URL(req.url).searchParams.get('action');
+   if(action==='backups'){const list=await storage.list({prefix:'management-backup-'});return json({backups:(list.blobs||[]).map(x=>x.key).sort().reverse()});}
+   return json(await readManagement(storage));
+  }
   if(req.method!=='PUT')return json({error:'Método não permitido.'},405);
   if(!sameOrigin(req))return json({error:'Origem não autorizada.'},403);
   const raw=await req.text();if(raw.length>3000000)return json({error:'Base muito grande. Exporte e contate o suporte.'},413);
-  const {data,revision}=JSON.parse(raw);validateManagement(data);
-  if(typeof revision!=='string'||!revision)return json({error:'Recarregue os dados.'},409);
-  const old=await readManagement(storage);
-  for(const r of old.data.receipts.filter(x=>x.source==='inter'))if(!data.receipts.some(x=>JSON.stringify(x)===JSON.stringify(r)))return json({error:'Recebimento conciliado pelo Inter não pode ser alterado manualmente.'},409);
-  for(const r of data.receipts.filter(x=>x.source==='inter'))if(!old.data.receipts.some(x=>JSON.stringify(x)===JSON.stringify(r)))return json({error:'Origem bancária reservada ao conciliador.'},400);
-  return json({revision:await writeManagement(storage,data,revision)});
+  let {data,revision,restore=false,backupKey}=JSON.parse(raw);
+  const old=await readManagement(storage);if(old.revision!==revision)return json({error:'Dados alterados em outro acesso. Recarregue.'},409);
+  if(restore&&backupKey){if(!/^management-backup-\d{4}-\d{2}-\d{2}$/.test(backupKey))throw Error('Backup inválido.');const b=await storage.get(backupKey,{type:'json'});if(!b)throw Error('Backup inexistente.');data=unpack(b.encrypted);}
+  validateManagement(data);
+  // Não permite introduzir, alterar ou perder baixas bancárias através do backup.
+  const bank=d=>d.receipts.filter(x=>x.source==='inter');
+  if(bank(data).some(r=>!bank(old.data).some(x=>JSON.stringify(x)===JSON.stringify(r)))||bank(old.data).some(r=>!bank(data).some(x=>JSON.stringify(x)===JSON.stringify(r))))return json({error:'Backup ou registro diverge das baixas Inter existentes. Solicite revisão.'},400);
+  if(restore)await storage.setJSON('management-pre-restore',{at:new Date().toISOString(),encrypted:pack(old.data)});
+  syncTeamExpenses(data,randomUUID,day());
+  const rev=await writeManagement(storage,data,revision,{restore,action:restore?'restauração':''});
+  return json({revision:rev,data});
  }catch(e){return json({error:e.message||'Falha na gestão.'},400);}
 };
 export const config={path:'/api/management'};

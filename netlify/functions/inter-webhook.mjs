@@ -1,7 +1,7 @@
 import {store} from '../lib/storage.mjs';
-import {configuredInter,webhookAuthorized,webhookCodes,reconcileInter} from '../lib/inter-reconcile.mjs';
+import {configuredInter,webhookAuthorized,webhookCodes,reconcileInter,monitorInter} from '../lib/inter-reconcile.mjs';
 const empty=status=>new Response(null,{status,headers:{'Cache-Control':'no-store'}});
-export async function handleWebhook(req,context,{authorize=webhookAuthorized,configured=configuredInter,reconcile=reconcileInter,getStorage=store}={}){
+export async function handleWebhook(req,context,{authorize=webhookAuthorized,configured=configuredInter,reconcile=reconcileInter,getStorage=store,monitor=monitorInter}={}){
  if(req.method!=='POST')return empty(405);
  if(context?.deploy?.context!=='production')return empty(404);
  const match=new URL(req.url).pathname.match(/^\/api\/inter-webhook\/([a-f0-9]{64})\/?$/i);
@@ -18,7 +18,7 @@ export async function handleWebhook(req,context,{authorize=webhookAuthorized,con
  }catch{return empty(400);}
  if(!codes.length)return empty(204);
  try{
-  const result=await reconcile(getStorage(context),{codes});
+  const s=getStorage(context),result=await reconcile(s,{codes});await monitor(s,'webhook',result);
   // Banco pode reenviar; as parcelas quitadas já não são consultadas.
   if(result.failed||result.remaining)return empty(503);
   return empty(204);

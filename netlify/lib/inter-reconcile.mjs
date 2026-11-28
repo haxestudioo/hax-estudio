@@ -64,7 +64,7 @@ export function pendingInter(data,{codes=null}={}){
  const allowed=codes===null?null:new Set(codes.map(x=>x.toLowerCase()));
  return data.contracts.filter(booked).flatMap(c=>c.installments.filter(p=>p.interCode&&paidFor(data,c.id,p.id)<p.amount&&(!allowed||allowed.has(p.interCode.toLowerCase()))).map(p=>({c,p}))).sort((a,b)=>(a.p.interCheckedAt||'').localeCompare(b.p.interCheckedAt||''));
 }
-export async function reconcileInter(storage,{lookup=lookupInter,limit=40,codes=null,budgetMs=18000,parallel=4,clock=Date.now}={}){
+export async function reconcileInter(storage,{lookup=lookupInter,limit=40,codes=null,budgetMs=12000,parallel=4,clock=Date.now}={}){
  const started=clock(),{data,revision}=await readManagement(storage),next=structuredClone(data);
  const pending=pendingInter(next,{codes}),candidates=pending.slice(0,limit);
  let checked=0,received=0,failed=0,review=0,attempted=0;
@@ -82,6 +82,17 @@ export async function reconcileInter(storage,{lookup=lookupInter,limit=40,codes=
    }
   }
  }
- if(attempted){validateManagement(next);await writeManagement(storage,next,revision);}
+ if(attempted){validateManagement(next);await writeManagement(storage,next,revision,{action:'conciliação Inter'});}
  return {checked,received,failed,review,remaining:pending.length-attempted};
+}
+
+export async function searchInter(reference,start,end){
+ if(typeof reference!=='string'||!reference.trim()||reference.length>80||!validDate(start)||!validDate(end)||start>end||(Date.parse(end)-Date.parse(start))/86400000>90)throw Error('Informe referência e período de até 90 dias.');
+ const account=env('INTER_ACCOUNT_NUMBER'),query=new URLSearchParams({seuNumero:reference.trim(),dataInicial:start,dataFinal:end});
+ const raw=await request('/cobranca/v3/cobrancas?'+query,{headers:{Authorization:'Bearer '+await token(),...(account?{'x-conta-corrente':account}:{})}});
+ if(!Array.isArray(raw.cobrancas))throw Error('Formato de resposta inesperado. Consulte pelo UUID.');
+ return raw.cobrancas.map(x=>x.cobranca||x).filter(x=>uuid.test(x.codigoSolicitacao)&&String(x.seuNumero)===reference.trim()).slice(0,30).map(x=>({code:x.codigoSolicitacao,reference:x.seuNumero,amount:toCents(x.valorNominal),due:x.dataVencimento,status:x.situacao}));
+}
+export async function monitorInter(storage,kind,result){
+ try{await storage.setJSON('inter-monitor-'+kind,{at:new Date().toISOString(),checked:result.checked||0,received:result.received||0,failed:result.failed||0,review:result.review||0,remaining:result.remaining||0,error:!!result.error});}catch{}
 }
