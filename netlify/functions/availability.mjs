@@ -12,7 +12,7 @@ export default async(req,context)=>{
   let external={},connected=false;
   if(saved)try{external=await queryCalendar(decrypt(saved),month);connected=true;}catch{}
   if(index===null)external=Object.fromEntries(Object.entries(external).filter(([,s])=>s==='busy'));
-  return json({connected:connected||Object.keys(local).length>0,days:{...external,...local},updatedAt:new Date().toISOString()},200,{'Cache-Control':'public, max-age=30, s-maxage=60','Netlify-Vary':'query=month'});
+  return json({connected:connected||Object.keys(local).length>0,days:{...external,...Object.fromEntries(Object.entries(local).map(([k,v])=>[k,external[k]==='busy'?'busy':v]))},updatedAt:new Date().toISOString()},200,{'Cache-Control':'public, max-age=30, s-maxage=60','Netlify-Vary':'query=month'});
  }catch{return json({connected:false,days:{}},503);}
 };
 export const config={path:'/api/availability',rateLimit:{windowLimit:60,windowSize:60,aggregateBy:'ip',action:'rate_limit'}};

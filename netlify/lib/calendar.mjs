@@ -1,4 +1,5 @@
 import {createSign} from 'node:crypto';
+import {bookingInterval} from '../../public/admin/management-model.js';
 const zone='America/Sao_Paulo';
 let cacheToken=null;
 export function monthBounds(month){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error('Mês inválido.');const [year,m]=month.split('-').map(Number);const next=new Date(Date.UTC(year,m,1)).toISOString().slice(0,7);return {timeMin:month+'-01T00:00:00-03:00',timeMax:next+'-01T00:00:00-03:00'};}
@@ -7,7 +8,7 @@ export async function accessToken(service){if(cacheToken?.email===service.client
 export async function queryCalendar(config,month){const token=await accessToken(config.service),bounds=monthBounds(month);const r=await fetch('https://www.googleapis.com/calendar/v3/freeBusy',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({...bounds,timeZone:zone,items:[{id:config.calendarId}]}),signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('Não foi possível consultar o Google Agenda.');const j=await r.json(),cal=j.calendars?.[config.calendarId];if(!cal||cal.errors?.length||!Array.isArray(cal.busy))throw Error('Compartilhe a agenda com a conta de serviço e confira o ID.');return busyDays(month,cal.busy);}
 
 export async function queryEventConflict(config,c){
- const timeMin=c.eventDate+'T'+c.start+':00-03:00',timeMax=c.endDate+'T'+c.end+':00-03:00',token=await accessToken(config.service);
+ const span=bookingInterval(c);if(!span)return false;const local=t=>new Date(t).toISOString().slice(0,19)+'-03:00',timeMin=local(span.start),timeMax=local(span.end),token=await accessToken(config.service);
  const r=await fetch('https://www.googleapis.com/calendar/v3/freeBusy',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({timeMin,timeMax,timeZone:zone,items:[{id:config.calendarId}]}),signal:AbortSignal.timeout(6000)});
  if(!r.ok)throw Error('Não foi possível conferir Google Agenda.');
  const j=await r.json(),cal=j.calendars?.[config.calendarId];if(!cal||cal.errors?.length||!Array.isArray(cal.busy))throw Error('Google Agenda indisponível.');

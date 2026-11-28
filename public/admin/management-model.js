@@ -27,7 +27,8 @@ export function validateManagement(d){
  for(const x of d.clients)ok(str(x.name,160)&&x.name.trim()&&str(x.phone,80)&&str(x.email,200)&&str(x.notes,4000),'Cliente inválido.');
  for(const x of d.freelancers)ok(str(x.name,160)&&x.name.trim()&&str(x.role,120)&&str(x.phone,80)&&cash(x.rate)&&str(x.notes,4000),'Freelancer inválido.');
  for(const x of d.contracts){
-  ok(clients.has(x.clientId)&&str(x.plan,200)&&x.plan.trim()&&cash(x.amount,x.status==='cancelled'?0:1)&&validDate(x.signedOn)&&validDate(x.eventDate)&&validDate(x.endDate)&&validTime(x.start)&&validTime(x.end)&&x.eventDate+'T'+x.start<x.endDate+'T'+x.end&&(Date.parse(x.endDate)-Date.parse(x.eventDate))/86400000<=365&&str(x.location,500)&&str(x.notes,8000)&&['lead','awaiting_entry','awaiting_review','confirmed','completed','cancelled'].includes(x.status),'Contrato inválido: confira cliente, valor, datas e horários.');
+  ok(clients.has(x.clientId)&&str(x.plan,200)&&x.plan.trim()&&cash(x.amount,x.status==='cancelled'?0:1)&&validDate(x.signedOn)&&validBooking(x)&&str(x.location,500)&&str(x.notes,8000)&&['lead','awaiting_entry','awaiting_review','confirmed','completed','cancelled'].includes(x.status),'Contrato inválido: confira cliente, valor, datas e horários.');
+  if(x.origin!==undefined)ok(Object.hasOwn(origins,x.origin),'Origem inválida.');if(x.originNote!==undefined)ok(str(x.originNote,200),'Origem inválida.');if(x.quoteOn)ok(validDate(x.quoteOn),'Data do orçamento inválida.');if(x.closedOn)ok(validDate(x.closedOn),'Data de fechamento inválida.');
   ok(list(x.team,100)&&new Set(x.team.map(t=>t.id)).size===x.team.length&&x.team.every(t=>people.has(t.id)&&cash(t.rate)),'Equipe inválida.');
   ok(list(x.installments,120)&&(x.installments.length||x.status==='cancelled')&&new Set(x.installments.map(p=>p.id)).size===x.installments.length&&x.installments.every(p=>id(p.id)&&validDate(p.due)&&cash(p.amount,1)&&['boleto','pix','cartao','dinheiro','transferencia','outro'].includes(p.method))&&x.installments.filter(p=>!p.retired).reduce((a,p)=>a+p.amount,0)===x.amount,'As parcelas devem somar o valor do contrato.');
   if(x.paymentPlan!==undefined)ok(['standard','free'].includes(x.paymentPlan),'Condição de pagamento inválida.');if(x.paymentPlan==='standard'||x.paymentPlan==='free')validatePaymentTerms(x);
@@ -55,7 +56,7 @@ export function monthSummary(d,month,today){
  const sum=(a,key='amount')=>a.reduce((s,x)=>s+x[key],0), inMonth=v=>v&&v.slice(0,7)===month;
  const net=(rows,dateKey,predicate=()=>true)=>sum(rows.filter(x=>predicate(x)&&inMonth(x[dateKey])))-sum(rows.filter(x=>predicate(x)&&x[dateKey]&&inMonth(x.voidedOn)));
  const serviceIncome=net(d.receipts,'date'),otherIncome=net(d.otherIncome||[],'date'),income=serviceIncome+otherIncome,out=net(d.expenses,'paidOn'),salary=net(d.expenses,'paidOn',x=>x.category==='salary'),operating=out-salary;
- const sold=sum(d.contracts.filter(x=>booked(x)&&inMonth(x.signedOn)));
+ const sold=sum(d.contracts.filter(x=>booked(x)&&inMonth(x.closedOn||x.signedOn)));
  const all=d.contracts.filter(financiallyActive).flatMap(c=>activeInstallments(c).map(p=>({...p,contractId:c.id,remaining:p.amount-paidFor(d,c.id,p.id)})));
  const pending=all.filter(x=>x.remaining>0),receivable=sum(pending,'remaining'),due=sum(pending.filter(x=>inMonth(x.due)),'remaining'),overdue=sum(pending.filter(x=>x.due<today),'remaining');
  const payables=d.expenses.filter(x=>!x.paidOn&&!x.voidedOn), payable=sum(payables.filter(x=>inMonth(x.due))),totalPayable=sum(payables);
@@ -64,15 +65,11 @@ export function monthSummary(d,month,today){
  const fixedGap=Math.max(0,d.settings.fixed-fixedPaid);
  const cumulative=(rows,key)=>sum(rows.filter(x=>x[key]&&x[key]<=today))-sum(rows.filter(x=>x[key]&&x.voidedOn&&x.voidedOn<=today));
  const cashBalance=d.settings.openingBalance+cumulative(d.receipts,'date')+cumulative(d.otherIncome||[],'date')-cumulative(d.expenses,'paidOn');
- const teamBudget=d.contracts.filter(x=>booked(x)&&inMonth(x.eventDate)).reduce((s,x)=>s+sum(x.team,'rate'),0);
+ const teamBudget=d.contracts.filter(x=>booked(x)&&inMonth(serviceDate(x))).reduce((s,x)=>s+sum(x.team,'rate'),0);
  return {income,serviceIncome,otherIncome,sold,out,salary,operating,cashResult:income-out,operatingResult:income-operating,receivable,due,overdue,payable,totalPayable,reserve,provision,salaryGap,fixedGap,available:income-out-reserve-provision-salaryGap-fixedGap,cashBalance,teamBudget,byCategory:Object.fromEntries(Object.keys(categories).map(k=>[k,net(d.expenses,'paidOn',x=>x.category===k)]))};
 }
-export function occupiedDates(d,month){
- const counts={};
- for(const c of d.contracts.filter(booked)){let date=new Date(month+'-01T00:00:00Z');while(date.toISOString().slice(0,7)===month){const day=date.toISOString().slice(0,10);if(c.eventDate<=day&&c.endDate>=day&&!(c.endDate===day&&c.end==='00:00'))counts[day]=(counts[day]||0)+1;date.setUTCDate(date.getUTCDate()+1);}}
- return Object.fromEntries(Object.entries(counts).filter(([,n])=>n>=d.settings.capacity).map(([day])=>[day,'busy']));
-}
-export function teamConflict(d,c){return d.contracts.filter(x=>x.id!==c.id&&booked(x)&&booked(c)&&x.eventDate+'T'+x.start<c.endDate+'T'+c.end&&c.eventDate+'T'+c.start<x.endDate+'T'+x.end&&x.team.some(t=>c.team.some(u=>u.id===t.id)));}
+export function occupiedDates(d,month){return Object.fromEntries(Object.entries(availabilityIndex(d)).filter(([day,status])=>day.startsWith(month+'-')&&status==='busy'));}
+export function teamConflict(d,c){const span=bookingInterval(c);if(!span||!booked(c))return [];return d.contracts.filter(x=>x.id!==c.id&&booked(x)&&overlap(span,bookingInterval(x))&&x.team.some(t=>c.team.some(u=>u.id===t.id)));}
 
 export function contractSummary(d,c){
  const expenses=d.expenses.filter(x=>!x.voidedOn&&x.contractId===c.id),sum=rows=>rows.reduce((s,x)=>s+x.amount,0);
@@ -92,11 +89,11 @@ export function freelancerPayments(d,month){
   const paid=expenses.filter(x=>x.paidOn).reduce((s,x)=>s+x.amount,0);
   const pending=expenses.filter(x=>!x.paidOn).reduce((s,x)=>s+x.amount,0);
   return {c,t,paid,pending,remaining:Math.max(0,t.rate-paid),status:paid>=t.rate?'paid':paid>0?'partial':'pending',expenses};
- })).filter(x=>x.c.eventDate.slice(0,7)===month||x.remaining>0||x.expenses.some(e=>e.paidOn?.slice(0,7)===month));
+ })).filter(x=>serviceDate(x.c).slice(0,7)===month||x.remaining>0||x.expenses.some(e=>e.paidOn?.slice(0,7)===month));
 }
 
 export const centers={photo:'Fotografia',video:'Filmagem',story:'Storymaker',combo:'Fotografia + filmagem',other:'Outros serviços',general:'Geral / não alocado'};
-export const stages={waiting:'Aguardando evento',editing:'Em edição',approval:'Aguardando aprovação',delivered:'Entregue'};
+export const stages={waiting:'Aguardando início / evento',editing:'Em edição',approval:'Aguardando aprovação',delivered:'Entregue'};
 export const centerFor=c=>c?.center||(/story/i.test(c?.plan||'')?'story':['romance','eternidade'].includes(c?.catalog)?'photo':['harmonia','legado'].includes(c?.catalog)?'combo':['highlights','essencial','promessa'].includes(c?.catalog)?'video':'general');
 export function syncTeamExpenses(d,uid,today){
  for(const c of d.contracts){
@@ -106,7 +103,7 @@ export function syncTeamExpenses(d,uid,today){
    const group=rows.filter(x=>x.freelancerId===fid),paid=group.filter(x=>x.paidOn).reduce((s,x)=>s+x.amount,0),pending=group.filter(x=>!x.paidOn),remaining=Math.max(0,(targets.get(fid)||0)-paid);
    const manual=pending.filter(x=>!x.teamAuto).reduce((s,x)=>s+x.amount,0),auto=pending.filter(x=>x.teamAuto),need=Math.max(0,remaining-manual);
    if(need&&auto.length){auto[0].amount=need;for(const x of auto.slice(1))x.voidedOn=today;}
-   else if(need)d.expenses.push({id:uid(),description:'Cachê · '+(d.freelancers.find(f=>f.id===fid)?.name||'Equipe')+' · '+c.plan,category:'freelancer',amount:need,due:c.eventDate,paidOn:'',contractId:c.id,freelancerId:fid,teamAuto:true});
+   else if(need)d.expenses.push({id:uid(),description:'Cachê · '+(d.freelancers.find(f=>f.id===fid)?.name||'Equipe')+' · '+c.plan,category:'freelancer',amount:need,due:serviceDate(c),paidOn:'',contractId:c.id,freelancerId:fid,teamAuto:true});
    else for(const x of auto)x.voidedOn=today;
   }
  }
@@ -131,8 +128,17 @@ export function centerSummary(d,month){
  return Object.values(rows).map(r=>({...r,result:r.income-r.out}));
 }
 export function availabilityIndex(d){
- const days={};for(const c of d.contracts.filter(booked)){let day=new Date(c.eventDate+'T00:00:00Z');for(let i=0;i<366&&day.toISOString().slice(0,10)<=c.endDate;i++,day.setUTCDate(day.getUTCDate()+1)){const key=day.toISOString().slice(0,10);if(key===c.endDate&&c.end==='00:00')continue;days[key]=(days[key]||0)+1;}}
- return Object.fromEntries(Object.entries(days).filter(([,n])=>n>=d.settings.capacity).map(([key])=>[key,'busy']));
+ const byDay={};
+ for(const c of d.contracts.filter(booked)){
+  const span=bookingInterval(c);if(!span)continue;
+  let day=Math.floor(span.start/86400000)*86400000;
+  for(;day<span.end;day+=86400000){const key=new Date(day).toISOString().slice(0,10);(byDay[key]??=[]).push({start:Math.max(day,span.start),end:Math.min(day+86400000,span.end)});}
+ }
+ const out={};for(const [key,spans] of Object.entries(byDay)){
+  const start=Date.parse(key+'T00:00:00Z'),end=start+86400000,segments=saturatedSegments(spans,d.settings.capacity);
+  if(segments.length){out[key]=segments[0].start===start&&segments.at(-1).end===end&&segments.every((x,i)=>i===0||segments[i-1].end===x.start)?'busy':'unknown';}
+ }
+ return out;
 }
 
 export function installmentReference(c,p){
@@ -186,11 +192,9 @@ export function receiptMethod(d,r){
  return r.method||(r.source==='inter'?'boleto':d.contracts.find(c=>c.id===r.contractId)?.installments.find(p=>p.id===r.installmentId)?.method)||'outro';
 }
 export function dateCapacityConflict(d,c){
- // Daily capacity is shared with public calendar; do not automatically reserve past capacity.
- const others=d.contracts.filter(x=>x.id!==c.id&&booked(x)),counts={};
- const daysOf=x=>{const out=[];let day=new Date(x.eventDate+'T00:00:00Z');for(let i=0;i<366&&day.toISOString().slice(0,10)<=x.endDate;i++,day.setUTCDate(day.getUTCDate()+1)){const s=day.toISOString().slice(0,10);if(s!==x.endDate||x.end!=='00:00')out.push(s);}return out;};
- for(const x of others)for(const s of daysOf(x))counts[s]=(counts[s]||0)+1;
- return daysOf(c).some(s=>(counts[s]||0)>=d.settings.capacity);
+ const candidate=bookingInterval(c);if(!candidate)return false;
+ const others=d.contracts.filter(x=>x.id!==c.id&&booked(x)).map(bookingInterval).filter(x=>overlap(candidate,x));
+ return saturatedSegments(others,d.settings.capacity).some(x=>overlap(candidate,x));
 }
 export function confirmPaidEntries(d,{ids=null}={}){
  const confirmed=[],review=[];
@@ -247,4 +251,55 @@ export function cancelContract(d,c,{retention,reason,date,due,method,uid}){
  const next={...c,status:'cancelled',amount:paid+fee,installments,cancellation:{originalAmount:c.amendment?.originalAmount??c.amount,retention,refund,date,reason:reason.trim()}};
  if(refund)d.expenses.push({id:uid(),description:'Devolução de cancelamento · '+c.plan,category:'refund',amount:refund,due,paidOn:'',contractId:c.id,freelancerId:'',paymentMethod:method});
  return next;
+}
+
+export const bookingModes={day:'Dia inteiro',time:'Somente horário contratado',none:'Sem bloqueio de agenda'};
+export const origins={unknown:'Não informado',instagram_ads:'Instagram / anúncios',instagram_organic:'Instagram / orgânico',referral:'Indicação',google:'Google',whatsapp:'WhatsApp / contato direto',returning:'Cliente recorrente',other:'Outros'};
+export const bookingMode=c=>c.bookingMode||'day'; // legado mantém o bloqueio diário anterior
+export const serviceDate=c=>c.eventDate||c.deliveryDue||c.signedOn;
+export function validBooking(c){
+ const mode=bookingMode(c);
+ if(!Object.hasOwn(bookingModes,mode))return false;
+ if(mode==='none')return c.paymentPlan!=='standard'&&(!c.eventDate||validDate(c.eventDate))&&(!c.endDate||validDate(c.endDate))&&(!c.start||validTime(c.start))&&(!c.end||validTime(c.end));
+ if(!validDate(c.eventDate)||!validDate(c.endDate)||!validTime(c.start)||!validTime(c.end)||c.eventDate+'T'+c.start>=c.endDate+'T'+c.end||(Date.parse(c.endDate)-Date.parse(c.eventDate))/86400000>365)return false;
+ return true;
+}
+export function bookingInterval(c){
+ if(!c||bookingMode(c)==='none'||!validDate(c.eventDate)||!validDate(c.endDate))return null;
+ const rawStart=Date.parse(c.eventDate+'T'+c.start+':00Z'),rawEnd=Date.parse(c.endDate+'T'+c.end+':00Z');
+ if(!Number.isFinite(rawStart)||!Number.isFinite(rawEnd)||rawEnd<=rawStart)return null;
+ if(bookingMode(c)==='time')return {start:rawStart,end:rawEnd};
+ return {start:Math.floor(rawStart/86400000)*86400000,end:Math.ceil(rawEnd/86400000)*86400000};
+}
+const overlap=(a,b)=>!!a&&!!b&&a.start<b.end&&b.start<a.end;
+function saturatedSegments(intervals,capacity){
+ const points=new Map();
+ for(const x of intervals){points.set(x.start,(points.get(x.start)||0)+1);points.set(x.end,(points.get(x.end)||0)-1);}
+ const sorted=[...points].sort((a,b)=>a[0]-b[0]),segments=[];let used=0;
+ for(let i=0;i<sorted.length-1;i++){const [t,delta]=sorted[i];used+=delta;const end=sorted[i+1][0];if(used>=capacity&&end>t)segments.push({start:t,end});}
+ return segments;
+}
+export function eventOnDay(c,day){
+ const span=bookingInterval(c);if(!span)return false;
+ const start=Date.parse(day+'T00:00:00Z');return overlap(span,{start,end:start+86400000});
+}
+export function commercialSummary(d,month){
+ const inMonth=v=>!!v&&v.slice(0,7)===month,closedDate=c=>c.closedOn||(booked(c)?c.signedOn:'');
+ const closed=d.contracts.filter(c=>booked(c)&&inMonth(closedDate(c))),cohort=d.contracts.filter(c=>inMonth(c.quoteOn)),converted=cohort.filter(c=>booked(c));
+ const total=closed.reduce((s,c)=>s+c.amount,0);
+ const byOrigin=Object.entries(origins).map(([key,label])=>{const rows=closed.filter(c=>(c.origin||'unknown')===key);return {key,label,count:rows.length,value:rows.reduce((s,c)=>s+c.amount,0)};});
+ const base=new Date(month+'-01T00:00:00Z'),history=Array.from({length:6},(_,i)=>{const key=new Date(Date.UTC(base.getUTCFullYear(),base.getUTCMonth()-5+i,1)).toISOString().slice(0,7);const rows=d.contracts.filter(c=>booked(c)&&closedDate(c)?.slice(0,7)===key);return {month:key,count:rows.length,value:rows.reduce((s,c)=>s+c.amount,0)};});
+ return {quotes:cohort.length,converted:converted.length,conversion:cohort.length?converted.length/cohort.length:null,closed:closed.length,total,ticket:closed.length?Math.round(total/closed.length):0,byOrigin,history};
+}
+export function filterContracts(d,{query='',center='',status='',finance='',delivery='',origin='',from='',to='',period='event'}={},today){
+ const normalize=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ const q=normalize(query.trim());
+ return d.contracts.filter(c=>{
+  const client=d.clients.find(x=>x.id===c.clientId),financial=contractFinancial(d,c,today),value=period==='closed'?(c.closedOn||c.signedOn):period==='delivery'?c.deliveryDue:c.eventDate;
+  if(q&&!normalize([client?.name,c.plan,c.location].join(' ')).includes(q))return false;
+  if(center&&centerFor(c)!==center||status&&c.status!==status||origin&&(c.origin||'unknown')!==origin)return false;
+  if(finance==='late'&&!(financial.pending.some(p=>p.due<today)&&financiallyActive(c))||finance==='open'&&(!financial.remaining||!canReceive(c))||finance==='paid'&&(financial.remaining||!booked(c)))return false;
+  if(delivery==='pending'&&(!booked(c)||c.production==='delivered')||delivery==='late'&&(!booked(c)||c.production==='delivered'||!c.deliveryDue||c.deliveryDue>=today))return false;
+  return !((from||to)&&(!value||from&&value<from||to&&value>to));
+ });
 }

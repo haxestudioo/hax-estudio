@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {queryEventConflict} from '../lib/calendar.mjs';
 import {store} from '../lib/storage.mjs';
 import {authenticated,sameOrigin,json,encrypt,decrypt,env} from '../lib/security.mjs';
-import {blank,validateManagement,availabilityIndex,syncTeamExpenses,teamConflict,booked,validatePaymentTerms,entryProgress,confirmPaidEntries,dateCapacityConflict,paidFor} from '../../public/admin/management-model.js';
+import {blank,validateManagement,availabilityIndex,syncTeamExpenses,teamConflict,booked,validatePaymentTerms,entryProgress,confirmPaidEntries,dateCapacityConflict,paidFor,bookingInterval} from '../../public/admin/management-model.js';
 export const managementKey='private-management-v1';
 const key=()=>env('MANAGEMENT_ENCRYPTION_KEY')||env('ADMIN_SESSION_SECRET');
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -54,7 +54,7 @@ export async function writeManagement(storage,data,revision,{action='',restore=f
   }
   // Historical contracts remain intact; a new reservation requires the deposit.
   if(c.paymentPlan==='standard'&&booked(c)&&!booked(previous||{})&&entryProgress(data,c)?.remaining!==0)throw Error('Registre a entrada de 30% antes de confirmar a reserva.');
-  if(booked(c)&&(!booked(previous||{})||['eventDate','endDate','start','end'].some(k=>previous[k]!==c[k]))&&dateCapacityConflict(data,c))throw Error('Capacidade da agenda atingida. Mantenha aguardando entrada e revise a disponibilidade.');
+  if(booked(c)&&(!booked(previous||{})||['eventDate','endDate','start','end','bookingMode'].some(k=>previous[k]!==c[k]))&&dateCapacityConflict(data,c))throw Error('Capacidade da agenda atingida. Mantenha aguardando entrada e revise a disponibilidade.');
  }
  for(const c of data.contracts)if(booked(c)&&teamConflict(data,c).length)throw Error('Conflito de escala de freelancer.');
  for(const x of [...data.receipts,...data.expenses,...data.otherIncome])if([x.date,x.paidOn,x.voidedOn].some(v=>v&&v>day()))throw Error('Movimento financeiro futuro não permitido.');
@@ -106,6 +106,7 @@ export default async(req,context)=>{
   if(bank(data).some(r=>!bank(old.data).some(x=>JSON.stringify(x)===JSON.stringify(r)))||bank(old.data).some(r=>!bank(data).some(x=>JSON.stringify(x)===JSON.stringify(r))))return json({error:'Backup ou registro diverge das baixas Inter existentes. Solicite revisão.'},400);
   if(restore)await storage.setJSON('management-pre-restore',{at:new Date().toISOString(),encrypted:pack(old.data)});
   const warnings=restore?[]:await reviewReservations(storage,old.data,data);
+  if(!restore)for(const c of data.contracts){const p=old.data.contracts.find(x=>x.id===c.id);if(booked(c)&&!booked(p||{}))c.closedOn=p?.closedOn||day();else if(p?.closedOn)c.closedOn=p.closedOn;}
   syncTeamExpenses(data,randomUUID,day());
   const rev=await writeManagement(storage,data,revision,{restore,action:restore?'restauração':''});
   return json({revision:rev,data,warnings});
@@ -118,12 +119,12 @@ export async function reviewReservations(storage,old,next,{calendarQuery=queryEv
  const ids=next.contracts.filter(c=>c.status==='awaiting_entry'&&entryProgress(next,c)?.remaining===0).filter(c=>{const p=prior.get(c.id);return !p||entryProgress(old,p)?.remaining>0;}).map(c=>c.id);
  const automatic=confirmPaidEntries(next,{ids});for(const id of automatic.review)warnings.push((next.contracts.find(c=>c.id===id)?.plan||'Contrato')+': conflito de capacidade/equipe. Recebimento preservado; reserva aguarda revisão.');
  for(const c of next.contracts){
-  const p=prior.get(c.id),changed=!p||!booked(p)||['eventDate','endDate','start','end'].some(k=>p[k]!==c[k]);
+  const p=prior.get(c.id),changed=!p||!booked(p)||['eventDate','endDate','start','end','bookingMode'].some(k=>p[k]!==c[k]);
   if(!booked(c)||!changed)continue;
   let issue='';
   if(c.paymentPlan==='standard'&&entryProgress(next,c)?.remaining!==0&&!booked(p||{}))issue='Entrada ainda não recebida integralmente.';
   else if(teamConflict(next,c).length||dateCapacityConflict(next,c))issue='Conflito de capacidade ou equipe na agenda interna.';
-  else {
+  else if(bookingInterval(c)) {
    const saved=await storage.get('private-calendar',{type:'json'});
    if(saved){try{if(await calendarQuery(decrypt(saved),c))issue='Horário ocupado no Google Agenda.';}catch{issue='Google Agenda indisponível; confira antes de confirmar.';}}
    else warnings.push(c.plan+': Google Agenda não configurado; conferência apenas interna.');
