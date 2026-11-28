@@ -27,9 +27,10 @@ export function validateManagement(d){
  for(const x of d.clients)ok(str(x.name,160)&&x.name.trim()&&str(x.phone,80)&&str(x.email,200)&&str(x.notes,4000),'Cliente inválido.');
  for(const x of d.freelancers)ok(str(x.name,160)&&x.name.trim()&&str(x.role,120)&&str(x.phone,80)&&cash(x.rate)&&str(x.notes,4000),'Freelancer inválido.');
  for(const x of d.contracts){
-  ok(clients.has(x.clientId)&&str(x.plan,200)&&x.plan.trim()&&cash(x.amount,1)&&validDate(x.signedOn)&&validDate(x.eventDate)&&validDate(x.endDate)&&validTime(x.start)&&validTime(x.end)&&x.eventDate+'T'+x.start<x.endDate+'T'+x.end&&(Date.parse(x.endDate)-Date.parse(x.eventDate))/86400000<=365&&str(x.location,500)&&str(x.notes,8000)&&['lead','confirmed','completed','cancelled'].includes(x.status),'Contrato inválido: confira cliente, valor, datas e horários.');
+  ok(clients.has(x.clientId)&&str(x.plan,200)&&x.plan.trim()&&cash(x.amount,1)&&validDate(x.signedOn)&&validDate(x.eventDate)&&validDate(x.endDate)&&validTime(x.start)&&validTime(x.end)&&x.eventDate+'T'+x.start<x.endDate+'T'+x.end&&(Date.parse(x.endDate)-Date.parse(x.eventDate))/86400000<=365&&str(x.location,500)&&str(x.notes,8000)&&['lead','awaiting_entry','confirmed','completed','cancelled'].includes(x.status),'Contrato inválido: confira cliente, valor, datas e horários.');
   ok(list(x.team,100)&&new Set(x.team.map(t=>t.id)).size===x.team.length&&x.team.every(t=>people.has(t.id)&&cash(t.rate)),'Equipe inválida.');
   ok(list(x.installments,120)&&x.installments.length&&new Set(x.installments.map(p=>p.id)).size===x.installments.length&&x.installments.every(p=>id(p.id)&&validDate(p.due)&&cash(p.amount,1)&&['boleto','pix','cartao','dinheiro','transferencia','outro'].includes(p.method))&&x.installments.reduce((a,p)=>a+p.amount,0)===x.amount,'As parcelas devem somar o valor do contrato.');
+  if(x.paymentPlan!==undefined)ok(x.paymentPlan==='standard','Condição de pagamento inválida.');if(x.paymentPlan==='standard')validatePaymentTerms(x);
   if(x.center!==undefined)ok(Object.hasOwn(centers,x.center),'Centro inválido.');if(x.production!==undefined)ok(Object.hasOwn(stages,x.production),'Etapa inválida.');if(x.deliveryDue)ok(validDate(x.deliveryDue),'Prazo inválido.');if(x.productionNotes!==undefined)ok(str(x.productionNotes,4000),'Observações inválidas.');
   for(const p of x.installments){const reference=installmentReference(x,p);ok(!referenceCodes.has(reference),'Referência de parcela duplicada.');referenceCodes.add(reference);if(p.interCode){ok(p.method==='boleto'&&typeof p.interCode==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.interCode)&&!interCodes.has(p.interCode.toLowerCase()),'Código Inter inválido ou já vinculado a outra parcela.');interCodes.add(p.interCode.toLowerCase());}for(const k of ['interStatus','interReview','interCheckedAt'])if(p[k]!==undefined)ok(str(p[k],500),'Registro de conciliação inválido.');}
  }
@@ -37,7 +38,7 @@ export function validateManagement(d){
  for(const x of d.expenses){if(x.center!==undefined)ok(Object.hasOwn(centers,x.center),'Centro inválido.');if(x.paymentMethod!==undefined)ok(str(x.paymentMethod,80),'Forma inválida.');if(x.reference!==undefined)ok(str(x.reference,500),'Referência inválida.');}
  for(const x of [...d.receipts,...d.expenses,...d.otherIncome])if(x.voidedOn)ok(validDate(x.voidedOn)&&(!x.date||x.voidedOn>=x.date)&&(!x.paidOn||x.voidedOn>=x.paidOn),'Estorno inválido.');
  const sums=new Map();
- for(const x of d.receipts){const p=contracts.get(x.contractId)?.installments.find(p=>p.id===x.installmentId);ok(p&&cash(x.amount,1)&&validDate(x.date)&&str(x.notes,500)&&(!x.source||x.source==='inter'),'Recebimento inválido.');const key=x.contractId+'/'+x.installmentId;const sum=(sums.get(key)||0)+(x.voidedOn?0:x.amount);ok(sum<=p.amount,'Recebimentos acima do valor da parcela.');sums.set(key,sum);}
+ for(const x of d.receipts){const p=contracts.get(x.contractId)?.installments.find(p=>p.id===x.installmentId);ok(p&&cash(x.amount,1)&&validDate(x.date)&&str(x.notes,500)&&(!x.source||['manual','inter'].includes(x.source))&&(!x.method||paymentMethods.includes(x.method))&&(x.source!=='inter'||!x.method||x.method==='boleto')&&(!x.reference||str(x.reference,500)),'Recebimento inválido.');const key=x.contractId+'/'+x.installmentId;const sum=(sums.get(key)||0)+(x.voidedOn?0:x.amount);ok(sum<=p.amount,'Recebimentos acima do valor da parcela.');sums.set(key,sum);}
  return d;
 }
 export function schedule(amount,count,first,method){
@@ -134,4 +135,63 @@ export function availabilityIndex(d){
 export function installmentReference(c,p){
  const value=c.id+'/'+p.id;let hash=14695981039346656037n;for(const ch of value){hash^=BigInt(ch.charCodeAt(0));hash=BigInt.asUintN(64,hash*1099511628211n);}
  return 'H'+hash.toString(36).toUpperCase().padStart(13,'0');
+}
+
+export const paymentMethods=['boleto','pix','cartao','dinheiro','transferencia','outro'];
+export const canReceive=c=>booked(c)||c.status==='awaiting_entry';
+export const entryAmount=amount=>Math.round(amount*30/100);
+export function firstBoletoDate(signedOn,eventDate){
+ ok(validDate(signedOn)&&validDate(eventDate)&&signedOn<=eventDate,'A data do evento deve ser igual ou posterior ao fechamento.');
+ const [y,m,day]=signedOn.split('-').map(Number),next=new Date(Date.UTC(y,m,1));
+ const last=new Date(Date.UTC(next.getUTCFullYear(),next.getUTCMonth()+1,0)).getUTCDate();
+ next.setUTCDate(Math.min(day,last));return [next.toISOString().slice(0,10),eventDate].sort()[0];
+}
+export function maxBoletoInstallments(first,eventDate,signedOn){
+ if(!validDate(first)||!validDate(eventDate)||!validDate(signedOn)||first<signedOn||first>eventDate)return 0;
+ return schedule(1000,10,first,'boleto').filter(p=>p.due<=eventDate).length;
+}
+export function standardSchedule(amount,signedOn,eventDate,count,first,entryMethod='pix'){
+ ok(cash(amount,1)&&entryAmount(amount)>0&&amount-entryAmount(amount)>=1,'Valor insuficiente para dividir entrada e saldo.');
+ ok(['pix','cartao'].includes(entryMethod),'Escolha Pix ou cartão para a entrada.');
+ const max=maxBoletoInstallments(first,eventDate,signedOn);
+ ok(Number.isInteger(count)&&count>=1&&count<=max,'Quantidade inválida: cabem até '+max+' boletos mensais até a data do evento.');
+ const entry=entryAmount(amount);
+ return [{kind:'entry',due:signedOn,amount:entry,method:entryMethod},...schedule(amount-entry,count,first,'boleto').map(p=>({...p,kind:'balance'}))];
+}
+export function validatePaymentTerms(c){
+ const boletos=c.installments.filter(p=>p.method==='boleto');
+ ok(boletos.length<=10,'O contrato pode ter no máximo 10 boletos.');
+ ok(boletos.every(p=>p.due<=c.eventDate),'Nenhum boleto pode vencer após a data do evento.');
+ if(c.paymentPlan!=='standard')return c;
+ const entry=c.installments.filter(p=>p.kind==='entry'),balance=c.installments.filter(p=>p.kind==='balance');
+ ok(c.signedOn<=c.eventDate&&entry.length===1&&entry[0].amount===entryAmount(c.amount)&&entry[0].due===c.signedOn&&['pix','cartao'].includes(entry[0].method)&&!entry[0].interCode,'Entrada deve ser de 30% do contrato, no fechamento, via Pix ou cartão.');
+ ok(balance.length>=1&&balance.length<=10&&entry.length+balance.length===c.installments.length&&balance.every(p=>p.method==='boleto'&&p.due>=c.signedOn),'Saldo deve ser dividido em 1 a 10 boletos.');
+ const sorted=[...balance].sort((a,b)=>a.due.localeCompare(b.due)),expected=standardSchedule(c.amount,c.signedOn,c.eventDate,sorted.length,sorted[0].due,entry[0].method);
+ ok(sorted.every((p,i)=>p.due===expected[i+1].due&&p.amount===expected[i+1].amount),'Confira as parcelas mensais e valores do saldo de 70%.');
+ return c;
+}
+export function entryProgress(d,c){
+ const p=c.installments.find(p=>p.kind==='entry');
+ if(!p)return null;
+ const paid=paidFor(d,c.id,p.id);return {p,paid,remaining:Math.max(0,p.amount-paid)};
+}
+export function receiptMethod(d,r){
+ return r.method||(r.source==='inter'?'boleto':d.contracts.find(c=>c.id===r.contractId)?.installments.find(p=>p.id===r.installmentId)?.method)||'outro';
+}
+export function dateCapacityConflict(d,c){
+ // Daily capacity is shared with public calendar; do not automatically reserve past capacity.
+ const others=d.contracts.filter(x=>x.id!==c.id&&booked(x)),counts={};
+ const daysOf=x=>{const out=[];let day=new Date(x.eventDate+'T00:00:00Z');for(let i=0;i<366&&day.toISOString().slice(0,10)<=x.endDate;i++,day.setUTCDate(day.getUTCDate()+1)){const s=day.toISOString().slice(0,10);if(s!==x.endDate||x.end!=='00:00')out.push(s);}return out;};
+ for(const x of others)for(const s of daysOf(x))counts[s]=(counts[s]||0)+1;
+ return daysOf(c).some(s=>(counts[s]||0)>=d.settings.capacity);
+}
+export function confirmPaidEntries(d){
+ const confirmed=[],review=[];
+ for(const c of d.contracts.filter(x=>x.status==='awaiting_entry'&&x.paymentPlan==='standard')){
+  if(entryProgress(d,c)?.remaining!==0)continue;
+  const candidate={...c,status:'confirmed'};
+  if(teamConflict(d,candidate).length||dateCapacityConflict(d,candidate)){review.push(c.id);continue;}
+  c.status='confirmed';confirmed.push(c.id);
+ }
+ return {confirmed,review};
 }

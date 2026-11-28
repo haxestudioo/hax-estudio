@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {store} from '../lib/storage.mjs';
 import {authenticated,sameOrigin,json,encrypt,decrypt,env} from '../lib/security.mjs';
-import {blank,validateManagement,availabilityIndex,syncTeamExpenses,teamConflict,booked} from '../../public/admin/management-model.js';
+import {blank,validateManagement,availabilityIndex,syncTeamExpenses,teamConflict,booked,validatePaymentTerms,entryProgress,confirmPaidEntries} from '../../public/admin/management-model.js';
 export const managementKey='private-management-v1';
 const key=()=>env('MANAGEMENT_ENCRYPTION_KEY')||env('ADMIN_SESSION_SECRET');
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -32,6 +32,12 @@ export async function writeManagement(storage,data,revision,{action='',restore=f
   if(!n||JSON.stringify({...r,voidedOn:undefined})!==JSON.stringify({...n,voidedOn:undefined})||(r.voidedOn&&r.voidedOn!==n.voidedOn))throw Error('Lançamento realizado é permanente. Use estorno e novo lançamento.');
   if(r.source==='inter'&&r.voidedOn!==n.voidedOn)throw Error('Baixa Inter exige revisão bancária.');
  }}
+ for(const c of data.contracts){
+  const previous=old.data.contracts.find(x=>x.id===c.id);
+  if(!previous||previous.eventDate!==c.eventDate||JSON.stringify(previous.installments)!==JSON.stringify(c.installments))validatePaymentTerms(c);
+  // Historical contracts remain intact; a new reservation requires the deposit.
+  if(c.paymentPlan==='standard'&&booked(c)&&!booked(previous||{})&&entryProgress(data,c)?.remaining!==0)throw Error('Registre a entrada de 30% antes de confirmar a reserva.');
+ }
  for(const c of data.contracts)if(booked(c)&&teamConflict(data,c).length)throw Error('Conflito de escala de freelancer.');
  for(const x of [...data.receipts,...data.expenses,...data.otherIncome])if([x.date,x.paidOn,x.voidedOn].some(v=>v&&v>day()))throw Error('Movimento financeiro futuro não permitido.');
  data.audit=changes(old.data,data,action);validateManagement(data);
@@ -81,6 +87,7 @@ export default async(req,context)=>{
   const bank=d=>d.receipts.filter(x=>x.source==='inter');
   if(bank(data).some(r=>!bank(old.data).some(x=>JSON.stringify(x)===JSON.stringify(r)))||bank(old.data).some(r=>!bank(data).some(x=>JSON.stringify(x)===JSON.stringify(r))))return json({error:'Backup ou registro diverge das baixas Inter existentes. Solicite revisão.'},400);
   if(restore)await storage.setJSON('management-pre-restore',{at:new Date().toISOString(),encrypted:pack(old.data)});
+  confirmPaidEntries(data);
   syncTeamExpenses(data,randomUUID,day());
   const rev=await writeManagement(storage,data,revision,{restore,action:restore?'restauração':''});
   return json({revision:rev,data});
