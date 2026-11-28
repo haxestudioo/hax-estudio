@@ -33,16 +33,22 @@ export async function writeManagement(storage,data,revision,{action='',restore=f
   if(!n||JSON.stringify({...r,voidedOn:undefined})!==JSON.stringify({...n,voidedOn:undefined})||(r.voidedOn&&r.voidedOn!==n.voidedOn))throw Error('Lançamento realizado é permanente. Use estorno e novo lançamento.');
   if(r.source==='inter'&&r.voidedOn!==n.voidedOn)throw Error('Baixa Inter exige revisão bancária.');
  }}
+ if(!restore)for(const previous of old.data.contracts){
+  const c=data.contracts.find(x=>x.id===previous.id);
+  if(!c&&previous.installments.some(p=>p.interCode))throw Error('Desvincule os boletos conferidos antes de excluir.');
+  if(c&&previous.status!=='cancelled'&&c.status==='cancelled'&&!c.cancellation)throw Error('Use o cancelamento com acerto.');
+ }
  for(const c of data.contracts){
   const previous=old.data.contracts.find(x=>x.id===c.id);
   if(!previous||previous.eventDate!==c.eventDate||JSON.stringify(previous.installments)!==JSON.stringify(c.installments))validatePaymentTerms(c);
+  if(!restore&&c.installments.some(p=>p.historical&&!previous?.installments.some(q=>q.id===p.id)))throw Error('Histórico de parcelas inválido.');
   if(previous&&!restore){
    if(previous.cancellation&&JSON.stringify(previous.cancellation)!==JSON.stringify(c.cancellation))throw Error('Acerto de cancelamento já registrado; preserve o histórico.');
    for(const p of previous.installments){
     const next=c.installments.find(x=>x.id===p.id),bankReceipt=old.data.receipts.some(r=>r.contractId===c.id&&r.installmentId===p.id&&r.source==='inter');
     if(bankReceipt&&(!next||next.interCode!==p.interCode||next.amount!==p.amount||next.method!==p.method||next.due!==p.due))throw Error('Parcela conciliada pelo Inter não pode ser alterada.');
     if(p.interCode&&paidFor(old.data,c.id,p.id)<p.amount&&(!next||next.amount!==p.amount||next.due!==p.due||next.method!==p.method))throw Error('Desvincule a cobrança externa após conferência, antes de mudar a parcela.');
-    if(p.interCode&&next&&!next.interCode&&(!next.interRelease||next.interRelease.code!==p.interCode||!next.interRelease.reason))throw Error('Registre a conferência do cancelamento externo antes de desvincular.');
+    if(p.interCode&&next&&next.interCode!==p.interCode&&(!next.interRelease||next.interRelease.code!==p.interCode||!next.interRelease.reason))throw Error('Registre a conferência do cancelamento externo antes de desvincular.');
    }
    for(const p of c.installments.filter(p=>p.historical&&!p.retired&&!previous.installments.some(q=>q.id===p.id&&q.historical)))if(paidFor(data,c.id,p.id)!==p.amount)throw Error('Parcela histórica deve estar paga.');
   }
@@ -99,7 +105,7 @@ export default async(req,context)=>{
   const bank=d=>d.receipts.filter(x=>x.source==='inter');
   if(bank(data).some(r=>!bank(old.data).some(x=>JSON.stringify(x)===JSON.stringify(r)))||bank(old.data).some(r=>!bank(data).some(x=>JSON.stringify(x)===JSON.stringify(r))))return json({error:'Backup ou registro diverge das baixas Inter existentes. Solicite revisão.'},400);
   if(restore)await storage.setJSON('management-pre-restore',{at:new Date().toISOString(),encrypted:pack(old.data)});
-  const warnings=await reviewReservations(storage,old.data,data);
+  const warnings=restore?[]:await reviewReservations(storage,old.data,data);
   syncTeamExpenses(data,randomUUID,day());
   const rev=await writeManagement(storage,data,revision,{restore,action:restore?'restauração':''});
   return json({revision:rev,data,warnings});
@@ -110,7 +116,7 @@ export const config={path:'/api/management'};
 export async function reviewReservations(storage,old,next,{calendarQuery=queryEventConflict}={}){
  const warnings=[],prior=new Map(old.contracts.map(c=>[c.id,c]));
  const ids=next.contracts.filter(c=>c.status==='awaiting_entry'&&entryProgress(next,c)?.remaining===0).filter(c=>{const p=prior.get(c.id);return !p||entryProgress(old,p)?.remaining>0;}).map(c=>c.id);
- confirmPaidEntries(next,{ids});
+ const automatic=confirmPaidEntries(next,{ids});for(const id of automatic.review)warnings.push((next.contracts.find(c=>c.id===id)?.plan||'Contrato')+': conflito de capacidade/equipe. Recebimento preservado; reserva aguarda revisão.');
  for(const c of next.contracts){
   const p=prior.get(c.id),changed=!p||!booked(p)||['eventDate','endDate','start','end'].some(k=>p[k]!==c[k]);
   if(!booked(c)||!changed)continue;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict,contractSummary,standardSchedule,firstBoletoDate,maxBoletoInstallments,entryProgress,confirmPaidEntries,receiptMethod} from '../public/admin/management-model.js';
+import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict,contractSummary,standardSchedule,firstBoletoDate,maxBoletoInstallments,entryProgress,confirmPaidEntries,receiptMethod,paymentDeadline,contractFinancial,amendContract,cancelContract,amendmentBase} from '../public/admin/management-model.js';
 test('parcelas preservam centavos e vencimento no último dia do mês',()=>{
  const p=schedule(10001,3,'2027-01-31','boleto');
  assert.deepEqual(p.map(x=>x.due),['2027-01-31','2027-02-28','2027-03-31']);
@@ -47,4 +47,14 @@ test('entrada manual parcial e integral; confirmação só sem conflito de capac
  d.receipts.push({id:'r3',contractId:'a',installmentId:'p0',date:signed,amount:1,notes:'',source:'manual',method:'pix'});assert.throws(()=>validateManagement(d));d.receipts.pop();
  const b={...c,id:'b',status:'awaiting_entry',installments:c.installments.map((p,i)=>({...p,id:'q'+i}))};d.contracts.push(b);
  d.receipts.push({id:'r4',contractId:'b',installmentId:'q0',date:signed,amount:185700,notes:'',source:'manual',method:'pix'});validateManagement(d);assert.deepEqual(confirmPaidEntries(d).review,['b']);assert.equal(b.status,'awaiting_entry');
+});
+
+test('serviço livre, renegociação e cancelamento preservam pagamentos e obrigações',()=>{
+ const d=blank();d.clients.push({id:'c',name:'Cliente',phone:'',email:'',notes:''});let n=0;const uid=()=>String(++n);
+ const c={id:'free',clientId:'c',plan:'Ensaio gestante',amount:75000,signedOn:'2026-11-28',eventDate:'2026-12-01',endDate:'2026-12-01',start:'14:00',end:'15:00',location:'',notes:'',status:'confirmed',paymentPlan:'free',team:[],installments:[{id:'p',amount:75000,due:'2027-01-01',method:'pix'}]};
+ d.contracts.push(c);validateManagement(d);d.receipts.push({id:'r',contractId:'free',installmentId:'p',amount:20000,date:'2026-11-28',notes:'',source:'manual',method:'cartao'});
+ const updated=amendContract(d,c,{amount:90000,rows:[{amount:70000,due:'2027-02-01',method:'pix'}],reason:'Extra',date:'2026-11-28',uid});d.contracts[0]=updated;validateManagement(d);
+ assert.equal(contractFinancial(d,updated,'2026-11-28').received,20000);assert.equal(contractFinancial(d,updated,'2026-11-28').remaining,70000);
+ const cancelled=cancelContract(d,updated,{retention:5000,reason:'Acordo',date:'2026-11-28',due:'2026-12-01',method:'pix',uid});d.contracts[0]=cancelled;validateManagement(d);assert.equal(contractFinancial(d,cancelled,'2026-11-28').refundPending,15000);
+ assert.equal(monthSummary(d,'2026-11','2026-11-28').income,20000);assert.equal(paymentDeadline('2027-04-10',7),'2027-04-03');
 });

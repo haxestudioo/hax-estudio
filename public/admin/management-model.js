@@ -225,7 +225,7 @@ export function amendmentBase(d,c){
  }
  return {kept,paid:kept.filter(p=>!p.retired).reduce((s,p)=>s+p.amount,0),open};
 }
-export function amendContract(d,c,{amount,rows,reason,date,uid}){
+export function amendContract(d,c,{amount,rows,reason,date,uid,settlementDays=c.settlementDays||0}){
  ok(!c.cancellation&&c.status!=='cancelled'&&str(reason,500)&&reason.trim()&&validDate(date),'Informe o motivo da alteração.');
  const {kept,paid}=amendmentBase(d,c);
  ok(cash(amount,1)&&amount>=paid,'O novo valor não pode ser inferior ao valor recebido. Use devolução/cancelamento quando necessário.');
@@ -236,7 +236,7 @@ export function amendContract(d,c,{amount,rows,reason,date,uid}){
  // permanece exigível pelo saldo correspondente, em uma parcela separada.
  let nextRows=rows.map(p=>({...p,id:uid(),kind:'balance'}));
  if(c.paymentPlan==='standard'&&entryProgress(d,c)?.remaining>0)throw Error('Finalize a entrada original antes de renegociar; para cancelar use o acerto de cancelamento.');
- const next={...c,amount,installments:[...kept,...nextRows],amendment:{originalAmount:c.amendment?.originalAmount??c.amount,entryRequired:originalEntry?.amount||0,date,reason:reason.trim()}};
+ const next={...c,amount,...(c.paymentPlan==='standard'?{settlementDays}:{}),installments:[...kept,...nextRows],amendment:{originalAmount:c.amendment?.originalAmount??c.amount,entryRequired:originalEntry?.amount||0,date,reason:reason.trim()}};
  validatePaymentTerms(next);return next;
 }
 export function cancelContract(d,c,{retention,reason,date,due,method,uid}){
