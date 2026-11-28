@@ -30,7 +30,7 @@ export async function writeManagement(storage,data,revision,{action='',restore=f
  if(!restore){for(const entity of ['receipts','expenses','otherIncome'])for(const r of old.data[entity]||[]){
   if(entity==='expenses'&&!r.paidOn)continue;
   const n=data[entity].find(x=>x.id===r.id);
-  if(!n||JSON.stringify({...r,voidedOn:undefined})!==JSON.stringify({...n,voidedOn:undefined})||(r.voidedOn&&r.voidedOn!==n.voidedOn))throw Error('Lançamento realizado é permanente. Use estorno e novo lançamento.');
+  if(!n||JSON.stringify({...r,voidedOn:undefined,feeRefunded:undefined})!==JSON.stringify({...n,voidedOn:undefined,feeRefunded:undefined})||(r.voidedOn&&(r.voidedOn!==n.voidedOn||r.feeRefunded!==n.feeRefunded)))throw Error('Lançamento realizado é permanente. Use estorno e novo lançamento.');
   if(r.source==='inter'&&r.voidedOn!==n.voidedOn)throw Error('Baixa Inter exige revisão bancária.');
  }}
  if(!restore)for(const previous of old.data.contracts){
@@ -53,7 +53,7 @@ export async function writeManagement(storage,data,revision,{action='',restore=f
    for(const p of c.installments.filter(p=>p.historical&&!p.retired&&!previous.installments.some(q=>q.id===p.id&&q.historical)))if(paidFor(data,c.id,p.id)!==p.amount)throw Error('Parcela histórica deve estar paga.');
   }
   // Historical contracts remain intact; a new reservation requires the deposit.
-  if(c.paymentPlan==='standard'&&booked(c)&&!booked(previous||{})&&entryProgress(data,c)?.remaining!==0)throw Error('Registre a entrada de 30% antes de confirmar a reserva.');
+  if(c.paymentPlan==='standard'&&booked(c)&&!booked(previous||{})&&entryProgress(data,c)?.remaining!==0)throw Error('Registre a entrada negociada antes de confirmar a reserva.');
   if(booked(c)&&(!booked(previous||{})||['eventDate','endDate','start','end','bookingMode'].some(k=>previous[k]!==c[k]))&&dateCapacityConflict(data,c))throw Error('Capacidade da agenda atingida. Mantenha aguardando entrada e revise a disponibilidade.');
  }
  for(const c of data.contracts)if(booked(c)&&teamConflict(data,c).length)throw Error('Conflito de escala de freelancer.');

@@ -1,7 +1,7 @@
 import https from 'node:https';
 import {timingSafeEqual} from 'node:crypto';
 import {env} from './security.mjs';
-import {financiallyActive,activeInstallments,paidFor,validDate,validateManagement} from '../../public/admin/management-model.js';
+import {financiallyActive,activeInstallments,paidFor,validDate,validateManagement,estimateFee} from '../../public/admin/management-model.js';
 import {readManagement,writeManagement} from '../functions/management.mjs';
 const host='cdpj.partners.bancointer.com.br';
 export const configuredInter=()=>!!(env('INTER_CLIENT_ID')&&env('INTER_CLIENT_SECRET')&&env('INTER_CERT_BASE64')&&env('INTER_KEY_BASE64'));
@@ -45,7 +45,7 @@ export function applyInter(data,c,p,response,now=new Date().toISOString(),today=
  if(!validDate(date)||date>today||amount!==p.amount||nominal!==p.amount||paidFor(data,c.id,p.id)!==0){
   p.interReview='Valor, data ou recebimento anterior divergente. Confira no banco antes de lançar.';return false;
  }
- data.receipts.push({id,contractId:c.id,installmentId:p.id,date,amount,notes:'Banco Inter · cobrança confirmada pela API',source:'inter',method:'boleto'});
+ data.receipts.push({id,contractId:c.id,installmentId:p.id,date,amount,notes:'Banco Inter · cobrança confirmada pela API',source:'inter',method:'boleto',fee:estimateFee(data,{channel:'inter_boleto',amount,date})});
  return true;
 }
 // A notificação apenas indica quais cobranças consultar. Nunca é fonte do valor ou da baixa.
