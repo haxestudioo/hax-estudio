@@ -1,11 +1,11 @@
 import {schedulePromotion,setupPlans} from './plans.js';
-import { renderPage, renderGallery, wa, icon, packagePrice, isQuoteOnly } from './ui.js';
+import { renderPage, renderGallery, wa, icon, packagePrice, isQuoteOnly, promoOn } from './ui.js';
 import { preview } from './build-config.js';
 import {upgradeContent} from './content-model.js';
 import {readPreview} from './preview-store.js';
 let data=await fetch('/content.json').then(r=>r.json());
 if(preview){data=(await readPreview())||data;}
-else{try{const r=await fetch('/api/content',{signal:AbortSignal.timeout(5000)});if(r.ok){const payload=await r.json();data=payload.content||data;}}catch{}}
+else{let fetched=false;try{const r=await fetch('/api/content',{signal:AbortSignal.timeout(5000)});if(r.ok){const payload=await r.json();if(payload.content){data=payload.content;fetched=true;}}}catch{}if(!fetched)data={...data,promotion:{...data.promotion,active:false}};}
 data=upgradeContent(data);
 const app=document.querySelector('#app');
 app.innerHTML=renderPage(data);
@@ -64,6 +64,17 @@ $$('[data-open-promo]').forEach(b=>b.addEventListener('click',()=>showDialog($('
 $('#privacy-open').addEventListener('click',()=>showDialog($('#privacy-dialog')));
 $$('dialog').forEach(d=>{d.querySelector('[data-close-dialog]').addEventListener('click',()=>d.close());d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close();}});d.addEventListener('close',()=>{if(!$('dialog[open]')){document.body.classList.remove('dialog-open');dialogFocus.get(d)?.focus();}});});
 schedulePromotion(data.promotion,showDialog);
+if(promoOn(data)&&data.promotion.endDate&&document.querySelector('[data-promo-countdown]')){
+ const deadline=Date.parse(data.promotion.endDate+'T23:59:59-03:00')+1000;
+ let timer;
+ const updateCountdown=()=>{
+  const remaining=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+  if(!remaining){window.clearInterval(timer);data.promotion.active=false;document.querySelectorAll('[data-open-promo],[data-promo-countdown]').forEach(x=>x.remove());document.querySelector('#promo-dialog')?.close();document.querySelector('#plans-dialog')?.close();window.location.reload();return;}
+  const pad=n=>String(n).padStart(2,'0'),days=Math.floor(remaining/86400),hours=Math.floor(remaining/3600)%24,minutes=Math.floor(remaining/60)%60,seconds=remaining%60;
+  document.querySelectorAll('[data-promo-countdown]').forEach(x=>{x.textContent='A oferta termina em '+days+'d '+pad(hours)+'h '+pad(minutes)+'m '+pad(seconds)+'s';});
+ };
+ timer=window.setInterval(updateCountdown,1000);updateCountdown();
+}
 // Load players only when a film is close to view. One player runs at a time.
 let ytPromise;function loadYT(){if(window.YT?.Player)return Promise.resolve(window.YT);if(ytPromise)return ytPromise;ytPromise=new Promise((resolve,reject)=>{window.onYouTubeIframeAPIReady=()=>resolve(window.YT);const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=reject;document.head.append(s);setTimeout(()=>{if(!window.YT?.Player)reject(new Error('player unavailable'));},15000);});return ytPromise;}
 const players=new Map(),ratios=new Map();let activeVideo=null;

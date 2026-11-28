@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "site": {
     "brand": "Hax Estúdio",
     "name": "Leanderson Antoneli",
@@ -387,7 +387,7 @@
     },
     {
       "id": "civil",
-      "category": "foto",
+      "category": "civil",
       "name": "Casamento Civil",
       "subtitle": "O sim que muda tudo.",
       "price": 500,
@@ -405,34 +405,40 @@
       "id": "romance",
       "category": "foto",
       "name": "Romance",
-      "subtitle": "A celebração do amor de vocês.",
-      "price": 750,
+      "subtitle": "Uma história contada através de cada detalhe.",
+      "price": 2490,
       "active": true,
       "featured": true,
       "features": [
-        "Até 5 horas de cobertura",
-        "80 fotos tratadas e editadas",
-        "Cerimônia, convidados e recepção",
+        "1 fotógrafo profissional",
+        "Até 6 horas de cobertura",
+        "Making of da noiva",
+        "Cerimônia",
+        "Recepção e festa",
+        "Fotografias selecionadas e tratadas",
         "Entrega digital em alta resolução"
       ],
-      "details": "Fotos entregues em até 7 dias úteis após o evento, por link no Google Drive."
+      "details": "Entrega digital em alta resolução. Prazo, deslocamento, condições de pagamento e cronograma alinhados na proposta. Álbum, drone, pré-wedding e storymaker não inclusos."
     },
     {
       "id": "eternidade",
       "category": "foto",
       "name": "Eternidade",
-      "subtitle": "Uma história contada por inteiro.",
-      "price": 1200,
+      "subtitle": "Dois olhares para eternizar uma única história.",
+      "price": 3490,
       "active": true,
       "featured": false,
       "features": [
+        "2 fotógrafos profissionais",
         "Até 8 horas de cobertura",
-        "180 fotos tratadas e editadas",
-        "Making of da noiva",
-        "Cerimônia, retratos dos noivos e festa",
+        "Making of dos noivos",
+        "Cerimônia",
+        "Recepção e festa",
+        "Registros simultâneos de diferentes ângulos",
+        "Fotografias selecionadas e tratadas",
         "Entrega digital em alta resolução"
       ],
-      "details": "Uma cobertura ampliada para guardar os diferentes momentos do seu dia. Fotos entregues em até 10 dias úteis após o evento, por link no Google Drive."
+      "details": "Entrega digital em alta resolução. Prazo, deslocamento, condições de pagamento e cronograma alinhados na proposta. Álbum, drone, pré-wedding e storymaker não inclusos."
     },
     {
       "id": "doce-espera",
@@ -539,6 +545,49 @@
         "Duração e quantidade de fotos definidas na proposta"
       ],
       "details": "Valor a combinar conforme duração, local e necessidades da produção. Credenciamento, acesso ao palco e aos bastidores e prazo de entrega são alinhados antes da contratação."
+    },
+    {
+      "id": "harmonia",
+      "category": "combo",
+      "name": "Harmonia",
+      "subtitle": "Sentimentos eternizados em imagens e movimento.",
+      "price": 4090,
+      "active": true,
+      "featured": true,
+      "features": [
+        "1 fotógrafo profissional",
+        "1 videomaker profissional",
+        "Até 6 horas de cobertura",
+        "Making of da noiva",
+        "Cerimônia",
+        "Recepção e festa",
+        "Fotografias selecionadas e tratadas",
+        "Filme de melhores momentos de até 8 minutos",
+        "Entrega digital em alta resolução"
+      ],
+      "details": "Entrega digital em alta resolução. Prazo, deslocamento, condições de pagamento e cronograma alinhados na proposta. Álbum, drone, pré-wedding e storymaker não inclusos."
+    },
+    {
+      "id": "legado",
+      "category": "combo",
+      "name": "Legado",
+      "subtitle": "Uma experiência completa para reviver cada instante.",
+      "price": 6190,
+      "active": true,
+      "featured": false,
+      "features": [
+        "2 fotógrafos profissionais",
+        "2 videomakers profissionais",
+        "Até 8 horas de cobertura",
+        "Making of dos noivos",
+        "Cerimônia",
+        "Recepção e festa",
+        "Captação simultânea em múltiplos ângulos",
+        "Fotografias selecionadas e tratadas",
+        "Filme cinematográfico de melhores momentos",
+        "Entrega digital em alta resolução"
+      ],
+      "details": "Entrega digital em alta resolução. Prazo, deslocamento, condições de pagamento e cronograma alinhados na proposta. Álbum, drone, pré-wedding e storymaker não inclusos."
     }
   ],
   "steps": [
@@ -595,7 +644,7 @@
       "essencial",
       "promessa"
     ],
-    "endDate": "",
+    "endDate": "2026-11-30",
     "cta": "Quero reivindicar meu desconto",
     "terms": "Válido para novas contratações dos pacotes Romance, Essencial e Promessa, conforme disponibilidade da agenda. Não cumulativo com outras condições. Confirme os detalhes pelo WhatsApp."
   },

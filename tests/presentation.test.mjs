@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
 import seed from '../src/content.json' with {type:'json'};
+seed.promotion.endDate='2099-12-31'; // fixture independente da data
 import {upgradeContent} from '../public/content-model.js';
 import {validateContent} from '../netlify/lib/validate.mjs';
 import {renderPage,renderPromotion} from '../public/ui.js';
@@ -20,7 +21,7 @@ function browser(html){
 test('Migração inclui os depoimentos existentes e preserva as edições e exclusões',()=>{
  const old=structuredClone(seed);old.version=3;delete old.testimonials;delete old.testimonialSettings;delete old.aboutAppearance;delete old.hero.overlay;delete old.promotion.autoOpen;
  old.texts.heroTitle='Título do proprietário';old.aboutPhoto='/assets/votos.webp';old.promotion.active=false;
- const next=upgradeContent(old);assert.equal(next.version,5);assert.equal(next.testimonials.length,2);assert.equal(next.hero.overlay,48);assert.equal(next.promotion.active,false);assert.equal(next.aboutPhoto,old.aboutPhoto);assert.equal(next.texts.heroTitle,old.texts.heroTitle);assert(validateContent(next));
+ const next=upgradeContent(old);assert.equal(next.version,6);assert.equal(next.testimonials.length,2);assert.equal(next.hero.overlay,48);assert.equal(next.promotion.active,false);assert.equal(next.aboutPhoto,old.aboutPhoto);assert.equal(next.texts.heroTitle,old.texts.heroTitle);assert(validateContent(next));
  next.testimonials=[];next.hero.height='compact';next.aboutAppearance.size=165;next.promotion.delaySeconds=12;
  const again=upgradeContent(next);assert.deepEqual(again.testimonials,[]);assert.equal(again.aboutAppearance.size,165);assert.equal(again.hero.height,'compact');assert.equal(again.promotion.delaySeconds,12);assert(!renderPage(again).includes('id="depoimentos"'));
 });
@@ -78,7 +79,7 @@ test('Painel salva banner, retrato, depoimentos e campanha; uploads acompanham a
   $('[data-tab="promotion"]').click();input('promotion.delaySeconds',2);input('promotion.frequency','visit');input('promotion.whatsappMessage','Quero os {desconto}% para {pacotes}.');file($('[data-image-upload="promotion.image"]'));await $('[data-image-upload="promotion.image"]').onchange();
   $('#preview-promotion').click();assert($('#promo-dialog').open);$('#promo-dialog [data-close-dialog]').click();assert(!$('#promo-dialog'));
   result=await save();doc=new JSDOM(renderPromotion(result)).window.document;assert(doc.querySelector('.promo-art img').src.includes('/api/media/'));const message=new URL(doc.querySelector('.promo-content .btn').href).searchParams.get('text');assert(message.includes('30%'));assert(message.includes('Romance'));assert(!message.includes('{pacotes}'));assert.equal(result.promotion.delaySeconds,2);assert.equal(result.promotion.frequency,'visit');
-  input('promotion.active',false);result=await save();assert.equal(renderPromotion(result),'');assert(renderPromotion(result,true).includes('525'));assert(!renderPage(result).includes('hero-promo-badge'));assert.equal(uploads,3);
+  input('promotion.active',false);result=await save();assert.equal(renderPromotion(result),'');assert(renderPromotion(result,true).includes('1.743'));assert(!renderPage(result).includes('hero-promo-badge'));assert.equal(uploads,3);
  }finally{globalThis.setTimeout=timeout;dom.window.close();}
 });
 

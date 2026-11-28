@@ -4,3 +4,5 @@
 @keyframes rise{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}@keyframes card-in{from{opacity:0;translate:0 15px}to{opacity:1;translate:0 0}}
 @media(max-width:650px){.package.is-emphasized{transform:translateY(-3px);box-shadow:0 10px 25px #343b2e10}.reveal.will-reveal{transform:translateY(20px)}.reveal.will-reveal.is-visible{transform:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{animation:none!important;transition:none!important}.reveal.will-reveal{opacity:1;transform:none}.package.is-emphasized,.btn:hover,.nav-cta:hover,.floating-whatsapp:hover{transform:none}.btn::after,.nav-cta::after{display:none}}
+
+.promo-countdown{display:block;font-weight:600;font-size:.78rem;letter-spacing:.055em;padding:.65rem .9rem;margin:.6rem auto 1rem;text-align:center;border:1px solid currentColor;border-radius:3px;max-width:max-content;font-variant-numeric:tabular-nums}.hero-copy .promo-countdown{color:#fff;background:#23291d55}.promo-content .promo-countdown{color:var(--ink);background:var(--soft)}

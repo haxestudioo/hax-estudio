@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
 import content from '../src/content.json' with {type:'json'};
+content.promotion.endDate='2099-12-31'; // fixture independente da data
 const nativeTimeout=globalThis.setTimeout;
 function browser(html){const dom=new JSDOM(html,{url:'https://hax.test/',pretendToBeVisual:true});const w=dom.window;for(const k of ['window','document','location','localStorage','sessionStorage','HTMLElement','Event','MouseEvent','FormData'])globalThis[k]=k==='window'?w:w[k];globalThis.matchMedia=()=>({matches:true});globalThis.IntersectionObserver=class{observe(){}unobserve(){}disconnect(){}};globalThis.requestAnimationFrame=cb=>cb();globalThis.setTimeout=(fn,ms,...args)=>{const t=nativeTimeout(fn,ms,...args);if(ms>1000)t.unref();return t;};w.scrollTo=()=>{};w.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','')};w.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');this.dispatchEvent(new w.Event('close'));};return dom;}
 const settle=()=>new Promise(r=>nativeTimeout(r,30));
@@ -17,7 +18,7 @@ test('Interface pública: capítulos, galerias independentes, orçamento, pacote
  assert.equal($('#filmes').querySelectorAll('.video-shell').length,2);
  assert.equal($('#pre-wedding').querySelectorAll('[data-video="81_ixFOdWSs"]').length,1);
  assert.equal($('#filmes').querySelectorAll('[data-video="81_ixFOdWSs"]').length,0);
- assert.equal(document.querySelectorAll('.service-option').length,5);
+ assert.equal(document.querySelectorAll('.service-option').length,7);
  const open=(section,cat,count,recommended)=>{const b=$(section+' .chapter-cta [data-open-plans]');assert.equal(b.dataset.openPlans,cat);b.click();assert($('#plans-dialog').open);assert.equal(document.querySelectorAll('[data-select-plan]').length,count);assert.equal($('#plan-inquiry [name="plan"]').value,recommended);};
  open('#filmes','video',4,'essencial');assert($('#plan-detail').textContent.includes('1.540'));
  $('[data-plan-next]').click();assert.equal($('#plan-inquiry [name="plan"]').value,'promessa');
@@ -31,7 +32,8 @@ test('Interface pública: capítulos, galerias independentes, orçamento, pacote
  $('#plan-inquiry').dispatchEvent(new dom.window.Event('submit',{cancelable:true}));msg=new URL(opened).searchParams.get('text');assert(msg.includes('Liberdade'));assert(msg.includes('750'));assert(!msg.includes('Black Friday'));
  $('[data-plan-service="shows"]').click();$('#plan-inquiry').dispatchEvent(new dom.window.Event('submit',{cancelable:true}));msg=new URL(opened).searchParams.get('text');assert(msg.includes('a combinar'));assert(!msg.includes('R$'));
  $('#plans-dialog [data-close-dialog]').click();assert(!$('#plans-dialog').open);
- open('#portfolio','foto',3,'romance');$('#plans-dialog [data-close-dialog]').click();
+ open('#portfolio','foto',2,'romance');$('#plans-dialog [data-close-dialog]').click();
+ $('[data-open-plans="combo"]').click();assert.equal(document.querySelectorAll('[data-select-plan]').length,2);assert.equal($('#plan-inquiry [name="plan"]').value,'harmonia');$('#plans-dialog [data-close-dialog]').click();
  open('#gestantes','gestante',2,'florescer');$('#plans-dialog [data-close-dialog]').click();
  open('#ensaios-externos','externo',3,'horizonte');$('#plans-dialog [data-close-dialog]').click();
  open('#shows','shows',1,'show-presenca');assert($('#plan-detail').textContent.includes('A combinar'));$('#plans-dialog [data-close-dialog]').click();

@@ -2,7 +2,7 @@ import {upgradePresentation} from './presentation-model.js';
 export const brandPalette={paper:'#faf8f3',ink:'#343b2e',accent:'#606b49',soft:'#efeee6',muted:'#707468',highlight:'#ded5bd'};
 export const photoCategories={casamento:'Fotografia de casamento',prewedding:'Pré-wedding',gestante:'Gestantes',externo:'Ensaios externos',shows:'Fotografia de shows'};
 export const videoCategories={casamento:'Casamento',prewedding:'Pré-wedding'};
-export const serviceCategories={video:'Filmes & Storymaker',foto:'Fotografia de casamento',gestante:'Ensaios gestantes',externo:'Ensaios externos',shows:'Fotografia de shows'};
+export const serviceCategories={video:'Filmes & Storymaker',foto:'Fotografia de casamento',combo:'Fotografia + filmagem',civil:'Casamento civil',gestante:'Ensaios gestantes',externo:'Ensaios externos',shows:'Fotografia de shows'};
 export const additionalPackages=[
  {id:'brisa',category:'externo',name:'Brisa',subtitle:'Um encontro leve com a sua melhor versão.',price:350,active:true,featured:false,features:['Até 1 hora de ensaio externo','20 fotos tratadas e editadas','Uma locação e uma produção de roupa','Direção de poses durante todo o ensaio','Entrega digital em alta resolução'],details:'Fotos entregues em até 7 dias úteis após o ensaio, pelo Google Drive. Local escolhido em conjunto. Roupas, maquiagem, taxas de locação e deslocamento fora da cidade não estão incluídos. Em caso de chuva, combinamos uma nova data.'},
  {id:'horizonte',category:'externo',name:'Horizonte',subtitle:'Mais tempo, mais possibilidades de ser você.',price:550,active:true,featured:true,features:['Até 1h30 de ensaio externo','40 fotos tratadas e editadas','Uma locação e até duas produções de roupa','Ensaio individual ou de casal','Orientação de looks e direção de poses','Entrega digital em alta resolução'],details:'Fotos entregues em até 7 dias úteis após o ensaio, pelo Google Drive. Uma experiência com mais variedade de luz, cenários e composições na mesma locação. Roupas, maquiagem, taxas de locação e deslocamento fora da cidade não estão incluídos. Em caso de chuva, combinamos uma nova data.'},
@@ -57,6 +57,98 @@ function renameCampaignAcrossContent(value){
  if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([key,item])=>[key,renameCampaignAcrossContent(item)]));
  return value;
 }
+const weddingPlans=[
+  {
+    "id": "romance",
+    "category": "foto",
+    "name": "Romance",
+    "subtitle": "Uma história contada através de cada detalhe.",
+    "price": 2490,
+    "active": true,
+    "featured": true,
+    "features": [
+      "1 fotógrafo profissional",
+      "Até 6 horas de cobertura",
+      "Making of da noiva",
+      "Cerimônia",
+      "Recepção e festa",
+      "Fotografias selecionadas e tratadas",
+      "Entrega digital em alta resolução"
+    ],
+    "details": "Entrega digital em alta resolução. Prazo, deslocamento, condições de pagamento e cronograma alinhados na proposta. Álbum, drone, pré-wedding e storymaker não inclusos."
+  },
+  {
+    "id": "eternidade",
+    "category": "foto",
+    "name": "Eternidade",
+    "subtitle": "Dois olhares para eternizar uma única história.",
+    "price": 3490,
+    "active": true,
+    "featured": false,
+    "features": [
+      "2 fotógrafos profissionais",
+      "Até 8 horas de cobertura",
+      "Making of dos noivos",
+      "Cerimônia",
+      "Recepção e festa",
+      "Registros simultâneos de diferentes ângulos",
+      "Fotografias selecionadas e tratadas",
+      "Entrega digital em alta resolução"
+    ],
+    "details": "Entrega digital em alta resolução. Prazo, deslocamento, condições de pagamento e cronograma alinhados na proposta. Álbum, drone, pré-wedding e storymaker não inclusos."
+  },
+  {
+    "id": "harmonia",
+    "category": "combo",
+    "name": "Harmonia",
+    "subtitle": "Sentimentos eternizados em imagens e movimento.",
+    "price": 4090,
+    "active": true,
+    "featured": true,
+    "features": [
+      "1 fotógrafo profissional",
+      "1 videomaker profissional",
+      "Até 6 horas de cobertura",
+      "Making of da noiva",
+      "Cerimônia",
+      "Recepção e festa",
+      "Fotografias selecionadas e tratadas",
+      "Filme de melhores momentos de até 8 minutos",
+      "Entrega digital em alta resolução"
+    ],
+    "details": "Entrega digital em alta resolução. Prazo, deslocamento, condições de pagamento e cronograma alinhados na proposta. Álbum, drone, pré-wedding e storymaker não inclusos."
+  },
+  {
+    "id": "legado",
+    "category": "combo",
+    "name": "Legado",
+    "subtitle": "Uma experiência completa para reviver cada instante.",
+    "price": 6190,
+    "active": true,
+    "featured": false,
+    "features": [
+      "2 fotógrafos profissionais",
+      "2 videomakers profissionais",
+      "Até 8 horas de cobertura",
+      "Making of dos noivos",
+      "Cerimônia",
+      "Recepção e festa",
+      "Captação simultânea em múltiplos ângulos",
+      "Fotografias selecionadas e tratadas",
+      "Filme cinematográfico de melhores momentos",
+      "Entrega digital em alta resolução"
+    ],
+    "details": "Entrega digital em alta resolução. Prazo, deslocamento, condições de pagamento e cronograma alinhados na proposta. Álbum, drone, pré-wedding e storymaker não inclusos."
+  }
+];
+function migrateWedding(d){
+ const current=d.packages||[];
+ d.packages=current.filter(p=>!['foto','combo'].includes(p.category)||['civil','romance','eternidade'].includes(p.id)).map(p=>p.id==='civil'?{...p,category:'civil'}:weddingPlans.find(x=>x.id===p.id)||p);
+ for(const p of weddingPlans)if(!d.packages.some(x=>x.id===p.id))d.packages.push(JSON.parse(JSON.stringify(p)));
+ const existing=new Set(d.packages.map(p=>p.id));
+ d.promotion={...d.promotion,endDate:'2026-11-30',packageIds:(d.promotion.packageIds||[]).filter(id=>existing.has(id)&&!['harmonia','legado'].includes(id))};
+ return d;
+}
 export function upgradeContent(input){
  if(!input||typeof input!=='object')return input;
  const old=Number(input.version||1)<3;
@@ -77,6 +169,7 @@ export function upgradeContent(input){
   if(next.promotion.image==='/assets/noiva-luz.webp')next.promotion.image='/assets/noiva-retrato.webp';
   if(next.texts.investmentBody?.includes('Para ensaios externos e shows'))next.texts.investmentBody='Escolha o seu momento e conheça os planos. Compare as opções com calma e vamos encontrar a cobertura que combina com a sua história.';
  }
- return renameCampaignAcrossContent({...next,version:Math.max(5,Number(next.version)||1)});
+ if(Number(input.version||1)<6)migrateWedding(next);
+ return renameCampaignAcrossContent({...next,version:Math.max(6,Number(next.version)||1)});
 }
 export function reorder(items,from,to){if(!Array.isArray(items)||!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=items.length||to>=items.length||from===to)return false;const [item]=items.splice(from,1);items.splice(to,0,item);return true;}
