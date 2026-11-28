@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict,contractSummary,standardSchedule,firstBoletoDate,maxBoletoInstallments,entryProgress,confirmPaidEntries,receiptMethod,paymentDeadline,contractFinancial,amendContract,cancelContract,amendmentBase,bookingInterval,dateCapacityConflict,availabilityIndex,commercialSummary,filterContracts,eventOnDay,syncTeamExpenses} from '../public/admin/management-model.js';
+import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict,contractSummary,standardSchedule,firstBoletoDate,maxBoletoInstallments,entryProgress,confirmPaidEntries,receiptMethod,paymentDeadline,contractFinancial,amendContract,cancelContract,amendmentBase,bookingInterval,dateCapacityConflict,availabilityIndex,commercialSummary,filterContracts,eventOnDay,syncTeamExpenses,estimateFee,effectiveFee,validatePaymentTerms,centerSummary} from '../public/admin/management-model.js';
 test('parcelas preservam centavos e vencimento no último dia do mês',()=>{
  const p=schedule(10001,3,'2027-01-31','boleto');
  assert.deepEqual(p.map(x=>x.due),['2027-01-31','2027-02-28','2027-03-31']);
@@ -79,4 +79,24 @@ test('conversão por coorte de orçamento, origem e pesquisa por cliente',()=>{
  d.contracts.push(c,{...c,id:'b',status:'lead',quoteOn:'2026-11-22',closedOn:'',origin:'google',installments:[{...c.installments[0],id:'p2'}]});validateManagement(d);
  const s=commercialSummary(d,'2026-11');assert.equal(s.quotes,2);assert.equal(s.converted,1);assert.equal(s.conversion,.5);assert.equal(s.ticket,50000);assert.equal(s.byOrigin.find(x=>x.key==='instagram_ads').count,1);
  assert.equal(filterContracts(d,{query:'joao',center:'photo'},'2026-11-28').length,2);assert.equal(filterContracts(d,{origin:'google',status:'lead'},'2026-11-28').length,1);assert.equal(filterContracts(d,{finance:'late'},'2026-12-11').length,1);
+});
+
+test('taxas vinculadas, correção, estornos e caixa líquido',()=>{
+ const d=blank(),date='2026-11-28',amount=100000;
+ const fee=estimateFee(d,{channel:'mp_credit',amount,date,parts:6});
+ assert.equal(fee.amount,14940);assert.equal(estimateFee(d,{channel:'mp_credit',amount,date,parts:6,sellerInterest:false}).amount,4980);
+ assert.equal(estimateFee(d,{channel:'inter_credit',amount,date,parts:6}).amount,null);
+ assert.equal(estimateFee(d,{channel:'inter_credit',amount,date,parts:6,manualAmount:7500}).amount,7500);
+ const hax={id:'h',description:'HAX Fotos',center:'hax',date,amount:10000,fee:estimateFee(d,{channel:'hax_pix',amount:10000,date})};d.otherIncome.push(hax);
+ assert.equal(hax.fee.amount,99);validateManagement(d);
+ let s=monthSummary(d,'2026-11',date);assert.equal(s.income,10000);assert.equal(s.fees,99);assert.equal(s.netIncome,9901);assert.equal(s.cashBalance,9901);assert.equal(s.cashResult,9901);assert.equal(s.operatingExpenses,0);assert.equal(centerSummary(d,'2026-11').find(r=>r.center==='hax').result,9901);
+ hax.feeCorrection={amount:100,date,reason:'Extrato'};validateManagement(d);assert.equal(effectiveFee(hax),100);assert.equal(monthSummary(d,'2026-11',date).cashBalance,9900);
+ hax.voidedOn='2026-12-01';assert.equal(monthSummary(d,'2026-12','2026-12-02').cashBalance,-100);
+ hax.feeRefunded=true;validateManagement(d);assert.equal(monthSummary(d,'2026-12','2026-12-02').cashBalance,0);
+ assert.equal(estimateFee(d,{channel:'inter_boleto',amount,date,extraUsed:30}).amount,249);assert.equal(estimateFee(d,{channel:'inter_boleto_pix',amount,date,extraUsed:30}).amount,99);assert.equal(estimateFee(d,{channel:'inter_boleto',amount,date}).amount,0);
+});
+test('entrada superior a 30%, boletos desiguais e pagamento integral',()=>{
+ const signedOn='2026-11-28',eventDate='2027-04-10',c={paymentPlan:'standard',amount:500000,signedOn,eventDate,installments:[{kind:'entry',amount:200000,due:signedOn,method:'pix'},{kind:'balance',amount:100000,due:'2027-01-10',method:'boleto'},{kind:'balance',amount:200000,due:'2027-03-15',method:'boleto'}]};
+ validatePaymentTerms(c);assert.throws(()=>validatePaymentTerms({...c,installments:[{...c.installments[0],amount:100000},...c.installments.slice(1)]}));assert.throws(()=>validatePaymentTerms({...c,installments:[...c.installments.slice(0,2),{...c.installments[2],due:'2027-04-11'}]}));
+ validatePaymentTerms({...c,installments:[{...c.installments[0],amount:c.amount}]});
 });

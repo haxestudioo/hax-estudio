@@ -45,7 +45,8 @@ export function applyInter(data,c,p,response,now=new Date().toISOString(),today=
  if(!validDate(date)||date>today||amount!==p.amount||nominal!==p.amount||paidFor(data,c.id,p.id)!==0){
   p.interReview='Valor, data ou recebimento anterior divergente. Confira no banco antes de lançar.';return false;
  }
- data.receipts.push({id,contractId:c.id,installmentId:p.id,date,amount,notes:'Banco Inter · cobrança confirmada pela API',source:'inter',method:'boleto',fee:estimateFee(data,{channel:'inter_boleto',amount,date})});
+ const fee=estimateFee(data,{channel:'inter_boleto',amount,date});if(fee.amount>0){fee.amount=null;fee.note='Cota estimada excedida; confirme no extrato a modalidade e tarifa efetivamente cobrada.';}
+ data.receipts.push({id,contractId:c.id,installmentId:p.id,date,amount,notes:'Banco Inter · cobrança confirmada pela API',source:'inter',method:'boleto',fee});
  return true;
 }
 // A notificação apenas indica quais cobranças consultar. Nunca é fonte do valor ou da baixa.

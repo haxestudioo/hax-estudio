@@ -30,7 +30,9 @@ export async function writeManagement(storage,data,revision,{action='',restore=f
  if(!restore){for(const entity of ['receipts','expenses','otherIncome'])for(const r of old.data[entity]||[]){
   if(entity==='expenses'&&!r.paidOn)continue;
   const n=data[entity].find(x=>x.id===r.id);
-  if(!n||JSON.stringify({...r,voidedOn:undefined,feeRefunded:undefined})!==JSON.stringify({...n,voidedOn:undefined,feeRefunded:undefined})||(r.voidedOn&&(r.voidedOn!==n.voidedOn||r.feeRefunded!==n.feeRefunded)))throw Error('Lançamento realizado é permanente. Use estorno e novo lançamento.');
+  if(!n||JSON.stringify({...r,voidedOn:undefined,feeRefunded:undefined,feeCorrection:undefined})!==JSON.stringify({...n,voidedOn:undefined,feeRefunded:undefined,feeCorrection:undefined})||(r.voidedOn&&(r.voidedOn!==n.voidedOn||r.feeRefunded!==n.feeRefunded)))throw Error('Lançamento realizado é permanente. Use estorno e novo lançamento.');
+  if(r.voidedOn&&JSON.stringify(r.feeCorrection)!==JSON.stringify(n.feeCorrection))throw Error('Tarifa de lançamento estornado não pode ser corrigida.');
+  if(r.feeCorrection&&!n.feeCorrection)throw Error('Preserve a correção de tarifa.');
   if(r.source==='inter'&&r.voidedOn!==n.voidedOn)throw Error('Baixa Inter exige revisão bancária.');
  }}
  if(!restore)for(const previous of old.data.contracts){
@@ -57,7 +59,7 @@ export async function writeManagement(storage,data,revision,{action='',restore=f
   if(booked(c)&&(!booked(previous||{})||['eventDate','endDate','start','end','bookingMode'].some(k=>previous[k]!==c[k]))&&dateCapacityConflict(data,c))throw Error('Capacidade da agenda atingida. Mantenha aguardando entrada e revise a disponibilidade.');
  }
  for(const c of data.contracts)if(booked(c)&&teamConflict(data,c).length)throw Error('Conflito de escala de freelancer.');
- for(const x of [...data.receipts,...data.expenses,...data.otherIncome])if([x.date,x.paidOn,x.voidedOn].some(v=>v&&v>day()))throw Error('Movimento financeiro futuro não permitido.');
+ for(const x of [...data.receipts,...data.expenses,...data.otherIncome])if([x.date,x.paidOn,x.voidedOn,x.feeCorrection?.date].some(v=>v&&v>day()))throw Error('Movimento financeiro futuro não permitido.');
  data.audit=changes(old.data,data,action);validateManagement(data);
  if(JSON.stringify(data).length>2900000)throw Error('Base próxima do limite. Exporte os dados antes de adicionar registros.');
  const next=availabilityIndex(data);
@@ -102,7 +104,7 @@ export default async(req,context)=>{
   if(restore&&backupKey){if(!/^management-backup-\d{4}-\d{2}-\d{2}$/.test(backupKey))throw Error('Backup inválido.');const b=await storage.get(backupKey,{type:'json'});if(!b)throw Error('Backup inexistente.');data=unpack(b.encrypted);}
   validateManagement(data);
   // Não permite introduzir, alterar ou perder baixas bancárias através do backup.
-  const bank=d=>d.receipts.filter(x=>x.source==='inter');
+  const bank=d=>d.receipts.filter(x=>x.source==='inter').map(x=>({...x,feeCorrection:undefined}));
   if(bank(data).some(r=>!bank(old.data).some(x=>JSON.stringify(x)===JSON.stringify(r)))||bank(old.data).some(r=>!bank(data).some(x=>JSON.stringify(x)===JSON.stringify(r))))return json({error:'Backup ou registro diverge das baixas Inter existentes. Solicite revisão.'},400);
   if(restore)await storage.setJSON('management-pre-restore',{at:new Date().toISOString(),encrypted:pack(old.data)});
   const warnings=restore?[]:await reviewReservations(storage,old.data,data);
