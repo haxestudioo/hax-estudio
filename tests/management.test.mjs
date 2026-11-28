@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict,contractSummary,standardSchedule,firstBoletoDate,maxBoletoInstallments,entryProgress,confirmPaidEntries,receiptMethod,paymentDeadline,contractFinancial,amendContract,cancelContract,amendmentBase} from '../public/admin/management-model.js';
+import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict,contractSummary,standardSchedule,firstBoletoDate,maxBoletoInstallments,entryProgress,confirmPaidEntries,receiptMethod,paymentDeadline,contractFinancial,amendContract,cancelContract,amendmentBase,bookingInterval,dateCapacityConflict,availabilityIndex,commercialSummary,filterContracts,eventOnDay,syncTeamExpenses} from '../public/admin/management-model.js';
 test('parcelas preservam centavos e vencimento no último dia do mês',()=>{
  const p=schedule(10001,3,'2027-01-31','boleto');
  assert.deepEqual(p.map(x=>x.due),['2027-01-31','2027-02-28','2027-03-31']);
@@ -57,4 +57,26 @@ test('serviço livre, renegociação e cancelamento preservam pagamentos e obrig
  assert.equal(contractFinancial(d,updated,'2026-11-28').received,20000);assert.equal(contractFinancial(d,updated,'2026-11-28').remaining,70000);
  const cancelled=cancelContract(d,updated,{retention:5000,reason:'Acordo',date:'2026-11-28',due:'2026-12-01',method:'pix',uid});d.contracts[0]=cancelled;validateManagement(d);assert.equal(contractFinancial(d,cancelled,'2026-11-28').refundPending,15000);
  assert.equal(monthSummary(d,'2026-11','2026-11-28').income,20000);assert.equal(paymentDeadline('2027-04-10',7),'2027-04-03');
+});
+
+test('agenda por horário, dia inteiro e serviços sem evento',()=>{
+ const d=blank();d.clients.push({id:'c',name:'João',phone:'',email:'',notes:''});d.freelancers.push({id:'f',name:'Freela',role:'Foto',phone:'',notes:'',rate:10000});
+ const c={id:'a',clientId:'c',plan:'Gestante',amount:50000,signedOn:'2026-11-28',eventDate:'2026-12-10',endDate:'2026-12-10',start:'09:00',end:'11:00',location:'',notes:'',status:'confirmed',paymentPlan:'free',bookingMode:'time',team:[{id:'f',rate:10000}],installments:[{id:'p',amount:50000,due:'2026-12-10',method:'pix'}]};
+ d.contracts.push(c);validateManagement(d);
+ const adjacent={...c,id:'b',start:'11:00',end:'12:30'},over={...c,id:'over',start:'10:00',end:'12:00'};
+ assert.equal(dateCapacityConflict(d,adjacent),false);assert.equal(teamConflict(d,adjacent).length,0);
+ assert.equal(dateCapacityConflict(d,over),true);assert.equal(teamConflict(d,over).length,1);
+ assert.equal(dateCapacityConflict(d,{...adjacent,bookingMode:'day'}),true);
+ assert.equal(availabilityIndex(d)['2026-12-10'],'unknown');
+ const no={...c,id:'none',plan:'Edição',eventDate:'',endDate:'',start:'',end:'',bookingMode:'none',deliveryDue:'2026-12-20',installments:[{...c.installments[0],id:'np'}]};
+ d.contracts.push(no);validateManagement(d);assert.equal(bookingInterval(no),null);assert.equal(dateCapacityConflict(d,no),false);assert.equal(eventOnDay(no,'2026-12-20'),false);
+ let n=0;syncTeamExpenses(d,()=>String(++n),'2026-11-28');validateManagement(d);assert.equal(d.expenses.find(x=>x.contractId==='none').due,'2026-12-20');
+ d.settings.capacity=2;assert.equal(dateCapacityConflict(d,over),false);
+});
+test('conversão por coorte de orçamento, origem e pesquisa por cliente',()=>{
+ const d=blank();d.clients.push({id:'c',name:'João',phone:'',email:'',notes:''});
+ const c={id:'a',clientId:'c',plan:'Ensaio',amount:50000,signedOn:'2026-11-28',eventDate:'2026-12-10',endDate:'2026-12-10',start:'09:00',end:'11:00',location:'',notes:'',status:'confirmed',paymentPlan:'free',bookingMode:'time',team:[],installments:[{id:'p',amount:50000,due:'2026-12-10',method:'pix'}],origin:'instagram_ads',quoteOn:'2026-11-20',closedOn:'2026-11-28',center:'photo'};
+ d.contracts.push(c,{...c,id:'b',status:'lead',quoteOn:'2026-11-22',closedOn:'',origin:'google',installments:[{...c.installments[0],id:'p2'}]});validateManagement(d);
+ const s=commercialSummary(d,'2026-11');assert.equal(s.quotes,2);assert.equal(s.converted,1);assert.equal(s.conversion,.5);assert.equal(s.ticket,50000);assert.equal(s.byOrigin.find(x=>x.key==='instagram_ads').count,1);
+ assert.equal(filterContracts(d,{query:'joao',center:'photo'},'2026-11-28').length,2);assert.equal(filterContracts(d,{origin:'google',status:'lead'},'2026-11-28').length,1);assert.equal(filterContracts(d,{finance:'late'},'2026-12-11').length,1);
 });

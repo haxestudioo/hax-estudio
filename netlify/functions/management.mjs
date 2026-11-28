@@ -106,7 +106,7 @@ export default async(req,context)=>{
   if(bank(data).some(r=>!bank(old.data).some(x=>JSON.stringify(x)===JSON.stringify(r)))||bank(old.data).some(r=>!bank(data).some(x=>JSON.stringify(x)===JSON.stringify(r))))return json({error:'Backup ou registro diverge das baixas Inter existentes. Solicite revisão.'},400);
   if(restore)await storage.setJSON('management-pre-restore',{at:new Date().toISOString(),encrypted:pack(old.data)});
   const warnings=restore?[]:await reviewReservations(storage,old.data,data);
-  if(!restore)for(const c of data.contracts){const p=old.data.contracts.find(x=>x.id===c.id);if(booked(c)&&!booked(p||{}))c.closedOn=p?.closedOn||day();else if(p?.closedOn)c.closedOn=p.closedOn;}
+  if(!restore)for(const c of data.contracts){const p=old.data.contracts.find(x=>x.id===c.id);if(booked(c)&&!booked(p||{}))c.closedOn=c.closedOn||p?.closedOn||day();else if(p?.closedOn&&!c.closedOn)c.closedOn=p.closedOn;if(c.closedOn&&c.closedOn>day())throw Error('Data de fechamento futura não permitida.');}
   syncTeamExpenses(data,randomUUID,day());
   const rev=await writeManagement(storage,data,revision,{restore,action:restore?'restauração':''});
   return json({revision:rev,data,warnings});
