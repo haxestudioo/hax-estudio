@@ -31,3 +31,5 @@ export function startTraffic(page){
  control.append(label,document.createElement('br'),yes,no);document.body.append(control);draw();if(consent==='yes'){init();track('visit');}
  document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();});window.addEventListener('pagehide',flush);
 }
+
+if(typeof window!=='undefined')window.HaxTraffic={track,trafficContext,startTraffic};

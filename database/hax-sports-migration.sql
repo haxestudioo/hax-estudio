@@ -89,4 +89,31 @@ returns jsonb language sql stable security definer set search_path=public as $$
 $$;
 revoke all on function public.hax_traffic_report(integer) from public,anon,authenticated;
 grant execute on function public.hax_traffic_report(integer) to service_role;
+alter table public.hax_events add column if not exists face_enabled boolean not null default false;
+alter table public.hax_events add column if not exists face_expires_at timestamptz;
+alter table public.hax_events add column if not exists face_search_limit integer not null default 500 check(face_search_limit between 1 and 10000);
+alter table public.hax_events add column if not exists face_search_count integer not null default 0;
+create table if not exists public.hax_face_index (
+ photo_id uuid primary key references public.hax_photos(id) on delete cascade,
+ event_id uuid not null references public.hax_events(id) on delete cascade,
+ indexed_at timestamptz not null default now(), faces integer not null default 0
+);
+create table if not exists public.hax_face_tickets (
+ nonce uuid primary key, event_id uuid not null references public.hax_events(id) on delete cascade,
+ created_at timestamptz not null default now()
+);
+alter table public.hax_face_index enable row level security;
+alter table public.hax_face_tickets enable row level security;
+revoke all on public.hax_face_index,public.hax_face_tickets from anon,authenticated;
+grant select,insert,update,delete on public.hax_face_index,public.hax_face_tickets to service_role;
+create or replace function public.hax_reserve_face_search(p_event uuid,p_nonce uuid)
+returns boolean language plpgsql security definer set search_path=public as $$
+begin
+ insert into public.hax_face_tickets(nonce,event_id) values(p_nonce,p_event) on conflict do nothing;
+ if not found then return false; end if;
+ update public.hax_events set face_search_count=face_search_count+1 where id=p_event and published and face_enabled and face_expires_at>now() and face_search_count<face_search_limit;
+ return found;
+end; $$;
+revoke all on function public.hax_reserve_face_search(uuid,uuid) from public,anon,authenticated;
+grant execute on function public.hax_reserve_face_search(uuid,uuid) to service_role;
 commit;

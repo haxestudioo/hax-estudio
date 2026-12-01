@@ -1,6 +1,7 @@
 import {randomUUID,randomBytes,createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {signR2,headR2,readR2} from '../lib/r2.mjs';
 import {authenticated,sameOrigin,json,env} from '../lib/security.mjs';
+import {faceAvailable,faceTicket} from '../lib/sports-face.mjs';
 import {directPreviewsEnabled,isPreviewKey,previewLink} from '../lib/fotos-previews.mjs';
 
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -40,7 +41,7 @@ async function authorizedOrder(req,id){
 function safeName(s,max=120){return String(s||'').replace(/[<>\r\n]/g,'').trim().slice(0,max);}
 const sportsSchema=()=>env('HAX_SPORTS_SCHEMA')==='1';
 const cardEnabled=()=>sportsSchema()&&env('HAX_SPORTS_CARD')==='1'&&env('CONTEXT')==='production';
-function publicEvent(e){return {card_enabled:cardEnabled(),promotion_enabled:sportsSchema()&&e.promotion_enabled===true,promotion_tiers:sportsSchema()&&e.promotion_enabled?e.promotion_tiers||[]:[],id:e.id,title:e.title,slug:e.slug,description:e.description,event_date:e.event_date,price_cents:e.price_cents,cover_photo_id:e.cover_photo_id};}
+function publicEvent(e){return {face_enabled:sportsSchema()&&faceAvailable(e),card_enabled:cardEnabled(),promotion_enabled:sportsSchema()&&e.promotion_enabled===true,promotion_tiers:sportsSchema()&&e.promotion_enabled?e.promotion_tiers||[]:[],id:e.id,title:e.title,slug:e.slug,description:e.description,event_date:e.event_date,price_cents:e.price_cents,cover_photo_id:e.cover_photo_id};}
 function publicPhoto(p,published=false,now=Date.now()){
  const fallback='/api/fotos/preview/'+p.id;
  const signed=published?previewLink(p.preview_key,now):null;
@@ -180,6 +181,12 @@ async function handler(req){
   if(signed)return new Response(null,{status:302,headers:{Location:signed.url,...noCache,'Referrer-Policy':'no-referrer'}});
   return serveR2(photo.preview_key,'image/webp','preview.webp',false,!isPublic);
  }
+ if(kind==='face-ticket'&&req.method==='POST'){
+  checkOrigin(req);if(!sportsSchema())throw err('Busca indisponível.',503);
+  const b=await req.json();if(b.consent!==true||!uuid(b.eventId))throw err('Autorização ou evento inválido.');
+  const event=await getEvent(b.eventId);if(!faceAvailable(event))throw err('Busca indisponível ou limite atingido. Confira a galeria completa.',403);
+  return json({worker:env('HAX_FACE_WORKER_URL'),ticket:faceTicket('search',event.id)});
+ }
  if(kind==='checkout'&&req.method==='POST'){
   checkOrigin(req);required('MP_ACCESS_TOKEN');required('MP_WEBHOOK_SECRET');
   if(!required('MP_ACCESS_TOKEN').startsWith('APP_USR-'))throw err('Configure uma credencial de produção do Mercado Pago.',503);
@@ -257,6 +264,22 @@ async function handler(req){
  }
  if(kind==='admin'){
   okAdmin(req);
+  if(id==='face-batch'&&req.method==='POST'){
+   if(!sportsSchema())throw err('Migração pendente.',503);
+   const b=await req.json();if(!uuid(b.id))throw err('Evento inválido.');
+   const event=await getEvent(b.id);if(!event||!event.face_enabled||!faceAvailable({...event,published:true}))throw err('Reconhecimento desativado ou prazo vencido.',403);
+   const photos=await galleryPhotos(event.id),indexed=[];
+   for(let offset=0;;offset+=500){const page=await list('hax_face_index','?event_id=eq.'+q(event.id)+'&select=photo_id&limit=500&offset='+offset+'&order=photo_id');indexed.push(...page.map(p=>p.photo_id));if(page.length<500)break;}
+   const done=new Set(indexed),pending=photos.filter(p=>!done.has(p.id)),items=[];
+   for(const p of pending.slice(0,10)){const original=await single('hax_photos','?id=eq.'+q(p.id)+'&event_id=eq.'+q(event.id)+'&status=eq.ready&select=original_key');if(original)items.push({id:p.id,filename:p.filename,url:signR2('GET',original.original_key,600),ticket:faceTicket('index',event.id,p.id)});}
+   return json({items,remaining:pending.length,done:indexed.length,worker:env('HAX_FACE_WORKER_URL')});
+  }
+  if(id==='face-purge'&&req.method==='POST'){
+   if(!sportsSchema())throw err('Migração pendente.',503);
+   const b=await req.json();if(!uuid(b.id)||!await getEvent(b.id))throw err('Evento inválido.');
+   await change('hax_events','?id=eq.'+q(b.id),{face_enabled:false});
+   return json({ticket:faceTicket('purge',b.id),worker:env('HAX_FACE_WORKER_URL')});
+  }
   if(id==='insights'&&req.method==='GET'){
    if(!sportsSchema())return json({enabled:false});
    const days=Number(u.searchParams.get('days')||30);if(![7,30,90].includes(days))throw err('Período inválido.');
@@ -295,7 +318,7 @@ async function handler(req){
    if(!Array.isArray(set)||!Number.isSafeInteger(offset)||offset<0)throw err('Consulta inválida.');
    if(eventId&&(table!=='photos'||!uuid(eventId)))throw err('Evento inválido.');
    const scoped=table==='photos'&&eventId;
-   const extra=sportsSchema()?(table==='events'?',promotion_enabled,promotion_tiers':table==='orders'?',payment_method,traffic_source,traffic_session':''):'';
+   const extra=sportsSchema()?(table==='events'?',promotion_enabled,promotion_tiers,face_enabled,face_expires_at,face_search_count,face_search_limit':table==='orders'?',payment_method,traffic_source,traffic_session':''):'';
    const rows=await list(set[0],'?select='+set[1]+extra+(scoped?',preview_key':'')+(scoped?'&event_id=eq.'+q(eventId):'')+'&order='+set[2]+'&limit=200&offset='+offset);
    if(scoped){
     const event=await getEvent(eventId),now=Date.now();
@@ -354,6 +377,18 @@ async function handler(req){
     patch.promotion_enabled=b.promotion_enabled;patch.promotion_tiers=tiers;
    }else if(patch.price_cents&&sportsSchema()){
     const current=await getEvent(b.id);if(current?.promotion_enabled&&current.promotion_tiers?.some(t=>t.price_cents>=patch.price_cents))throw err('Desative ou ajuste a promoção antes de reduzir o preço base.');
+   }
+   if(b.face_enabled!==undefined){
+    if(!sportsSchema())throw err('Aplique a migração antes de configurar reconhecimento.',503);
+    if(typeof b.face_enabled!=='boolean')throw err('Configuração inválida.');
+    patch.face_enabled=b.face_enabled;
+    if(b.face_enabled){
+     if(!env('HAX_FACE_WORKER_URL')||env('HAX_FACE_SHARED_SECRET').length<32)throw err('Configure o Worker antes de ativar.',503);
+     if(b.consentConfirmed!==true)throw err('Confirme a base legal e autorizações das pessoas fotografadas.',400);
+     const expires=Date.parse(b.face_expires_at),limit=Number(b.face_search_limit);
+     if(!Number.isFinite(expires)||expires<=Date.now()||expires>Date.now()+31*86400000||!Number.isInteger(limit)||limit<1||limit>10000)throw err('Escolha prazo de até 30 dias e limite válido.');
+     patch.face_expires_at=new Date(expires).toISOString();patch.face_search_limit=limit;
+    }
    }
    if(b.cover_photo_id!==undefined){
     if(b.cover_photo_id!==null){
