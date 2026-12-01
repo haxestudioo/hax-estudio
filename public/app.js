@@ -1,3 +1,4 @@
+import {startTraffic} from './traffic.js';
 import {schedulePromotion,setupPlans} from './plans.js';
 import { renderPage, renderGallery, wa, icon, packagePrice, isQuoteOnly, promoOn } from './ui.js';
 import { preview } from './build-config.js';
@@ -95,3 +96,5 @@ if($('#calendar-days')){
  async function loadMonth(){const n=++requestNo;connected=false;statuses={};loading=true;paint();selectedStatus();if(!preview){try{const r=await fetch('/api/availability?month='+monthKey(),{signal:AbortSignal.timeout(12000)});const result=await r.json();if(n!==requestNo)return;if(r.ok&&result.connected===true){connected=true;statuses=result.days||{};}}catch{}}if(n!==requestNo)return;loading=false;paint();selectedStatus();}
  $('#prev-month').addEventListener('click',()=>{cursor.setUTCMonth(cursor.getUTCMonth()-1);loadMonth();});$('#next-month').addEventListener('click',()=>{cursor.setUTCMonth(cursor.getUTCMonth()+1);loadMonth();});loadMonth();
 }
+
+if(!preview)startTraffic('weddings');

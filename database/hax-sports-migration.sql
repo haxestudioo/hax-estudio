@@ -56,4 +56,37 @@ begin
 end; $;
 revoke all on function public.hax_create_sports_card_order(uuid,uuid[],text,text,text,text) from public,anon,authenticated;
 grant execute on function public.hax_create_sports_card_order(uuid,uuid[],text,text,text,text) to service_role;
+alter table public.hax_orders add column if not exists traffic_source text;
+alter table public.hax_orders add column if not exists traffic_session uuid;
+create table if not exists public.hax_traffic (
+ event_key text primary key, visitor_id uuid not null, session_id uuid not null,
+ area text not null check(area in ('weddings','sports')),
+ action text not null check(action in ('visit','event','photo','cart','checkout')),
+ event_id uuid references public.hax_events(id) on delete cascade,
+ photo_id uuid references public.hax_photos(id) on delete cascade,
+ source text not null, selected_count integer not null default 0 check(selected_count between 0 and 100),
+ recorded_at timestamptz not null default now()
+);
+alter table public.hax_traffic enable row level security;
+revoke all on public.hax_traffic from anon,authenticated;
+grant select,insert,update,delete on public.hax_traffic to service_role;
+create index if not exists hax_traffic_time on public.hax_traffic(recorded_at);
+create index if not exists hax_traffic_session on public.hax_traffic(session_id,event_id,action);
+create or replace function public.hax_traffic_report(p_days integer)
+returns jsonb language sql stable security definer set search_path=public as $$
+ with t as (select * from public.hax_traffic where recorded_at>=now()-make_interval(days=>greatest(1,least(90,p_days)))),
+ visits as (select * from t where action='visit'),
+ visitors as (select visitor_id,count(distinct session_id) n from visits group by visitor_id),
+ carts as (select * from t where action='cart' and selected_count>0),
+ abandoned as (select c.* from carts c where not exists(select 1 from public.hax_orders o where o.traffic_session=c.session_id and o.event_id=c.event_id and o.payment_id is not null) and not exists(select 1 from t x where x.session_id=c.session_id and x.event_id=c.event_id and x.action='checkout')),
+ ranking_events as (select e.title label,count(distinct t.session_id) value from t join public.hax_events e on e.id=t.event_id where action='event' group by e.id,e.title order by value desc limit 10),
+ ranking_photos as (select e.title||' · '||p.filename label,count(distinct t.session_id) value from t join public.hax_photos p on p.id=t.photo_id join public.hax_events e on e.id=p.event_id where action='photo' group by p.id,e.title,p.filename order by value desc limit 10),
+ sources as (select source label,count(distinct session_id) value from visits group by source order by value desc limit 15),
+ areas as (select case area when 'sports' then 'Hax Sports' else 'Hax Casamentos / Estúdio' end label,count(distinct session_id) value from visits group by area),
+ daily as (select to_char(recorded_at at time zone 'America/Sao_Paulo','DD/MM') label,count(distinct session_id) value,min(recorded_at) d from visits group by (recorded_at at time zone 'America/Sao_Paulo')::date,to_char(recorded_at at time zone 'America/Sao_Paulo','DD/MM') order by d),
+ abandoned_groups as (select e.title label,count(distinct a.session_id) value from abandoned a join public.hax_events e on e.id=a.event_id group by e.id,e.title order by value desc limit 10)
+ select jsonb_build_object('visits',(select count(distinct session_id) from visits),'visitors',(select count(*) from visitors),'returning',(select count(*) from visitors where n>1),'cartSessions',(select count(distinct session_id) from carts),'abandoned',(select count(distinct session_id) from abandoned),'events',coalesce((select jsonb_agg(to_jsonb(x)) from ranking_events x),'[]'::jsonb),'photos',coalesce((select jsonb_agg(to_jsonb(x)) from ranking_photos x),'[]'::jsonb),'sources',coalesce((select jsonb_agg(to_jsonb(x)) from sources x),'[]'::jsonb),'areas',coalesce((select jsonb_agg(to_jsonb(x)) from areas x),'[]'::jsonb),'daily',coalesce((select jsonb_agg(to_jsonb(x) order by d) from daily x),'[]'::jsonb),'abandonedEvents',coalesce((select jsonb_agg(to_jsonb(x)) from abandoned_groups x),'[]'::jsonb));
+$$;
+revoke all on function public.hax_traffic_report(integer) from public,anon,authenticated;
+grant execute on function public.hax_traffic_report(integer) to service_role;
 commit;

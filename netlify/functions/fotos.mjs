@@ -193,6 +193,7 @@ async function handler(req){
   const token=randomBytes(32).toString('base64url');
   const created=await db(method==='card'?'rpc/hax_create_sports_card_order':sportsSchema()?'rpc/hax_create_sports_order':'rpc/hax_create_order',{method:'POST',body:{p_event_id:eventId,p_photo_ids:ids,p_name:name,p_whatsapp:whatsapp,p_email:email,p_access_hash:hash(token)}});
   const orderId=created.id;
+  if(sportsSchema()&&uuid(body.trafficSession)&&['instagram','facebook','google','whatsapp','direto','outros','tiktok','youtube','bing'].includes(body.trafficSource))await change('hax_orders','?id=eq.'+q(orderId),{traffic_session:body.trafficSession,traffic_source:body.trafficSource});
   if(method==='card'){
    const returnUrl=required('PUBLIC_SITE_URL').replace(/\/$/,'')+'/fotos/?cartao='+orderId;
    const types=['ticket','bank_transfer','atm','debit_card','prepaid_card','account_money','digital_currency','voucher','consumer_credits'];
@@ -256,6 +257,12 @@ async function handler(req){
  }
  if(kind==='admin'){
   okAdmin(req);
+  if(id==='insights'&&req.method==='GET'){
+   if(!sportsSchema())return json({enabled:false});
+   const days=Number(u.searchParams.get('days')||30);if(![7,30,90].includes(days))throw err('Período inválido.');
+   const report=await db('rpc/hax_traffic_report',{method:'POST',body:{p_days:days}});
+   return json({enabled:true,report});
+  }
   if(id==='diagnostics'&&req.method==='GET'){
    // Somente o admin autenticado. Nunca retornar segredos ou chaves.
    const status={deployContext:env('CONTEXT')||'não informado',database:{ok:false},r2:{ok:false},watermark:{publicPath:'/fotos/marca-dagua.png',note:'Verificar publicação do arquivo na branch'}};
@@ -288,7 +295,7 @@ async function handler(req){
    if(!Array.isArray(set)||!Number.isSafeInteger(offset)||offset<0)throw err('Consulta inválida.');
    if(eventId&&(table!=='photos'||!uuid(eventId)))throw err('Evento inválido.');
    const scoped=table==='photos'&&eventId;
-   const extra=sportsSchema()?(table==='events'?',promotion_enabled,promotion_tiers':table==='orders'?',payment_method':''):'';
+   const extra=sportsSchema()?(table==='events'?',promotion_enabled,promotion_tiers':table==='orders'?',payment_method,traffic_source,traffic_session':''):'';
    const rows=await list(set[0],'?select='+set[1]+extra+(scoped?',preview_key':'')+(scoped?'&event_id=eq.'+q(eventId):'')+'&order='+set[2]+'&limit=200&offset='+offset);
    if(scoped){
     const event=await getEvent(eventId),now=Date.now();
