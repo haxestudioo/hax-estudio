@@ -38,7 +38,8 @@ async function authorizedOrder(req,id){
  return order;
 }
 function safeName(s,max=120){return String(s||'').replace(/[<>\r\n]/g,'').trim().slice(0,max);}
-function publicEvent(e){return {id:e.id,title:e.title,slug:e.slug,description:e.description,event_date:e.event_date,price_cents:e.price_cents,cover_photo_id:e.cover_photo_id};}
+const sportsSchema=()=>env('HAX_SPORTS_SCHEMA')==='1';
+function publicEvent(e){return {promotion_enabled:sportsSchema()&&e.promotion_enabled===true,promotion_tiers:sportsSchema()&&e.promotion_enabled?e.promotion_tiers||[]:[],id:e.id,title:e.title,slug:e.slug,description:e.description,event_date:e.event_date,price_cents:e.price_cents,cover_photo_id:e.cover_photo_id};}
 function publicPhoto(p,published=false,now=Date.now()){
  const fallback='/api/fotos/preview/'+p.id;
  const signed=published?previewLink(p.preview_key,now):null;
@@ -169,7 +170,7 @@ async function handler(req){
     throw err('Informe nome, WhatsApp com DDD e e-mail válidos.');
   const notificationUrl=paymentNotificationUrl(); // Validar o endereço antes de criar o pedido.
   const token=randomBytes(32).toString('base64url');
-  const created=await db('rpc/hax_create_order',{method:'POST',body:{p_event_id:eventId,p_photo_ids:ids,p_name:name,p_whatsapp:whatsapp,p_email:email,p_access_hash:hash(token)}});
+  const created=await db(sportsSchema()?'rpc/hax_create_sports_order':'rpc/hax_create_order',{method:'POST',body:{p_event_id:eventId,p_photo_ids:ids,p_name:name,p_whatsapp:whatsapp,p_email:email,p_access_hash:hash(token)}});
   const orderId=created.id;
   const mpr=await fetch('https://api.mercadopago.com/v1/payments',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+required('MP_ACCESS_TOKEN'),'X-Idempotency-Key':orderId},body:JSON.stringify({transaction_amount:created.total_cents/100,description:'HAX Sports - Pedido '+orderId.slice(0,8),payment_method_id:'pix',external_reference:orderId,payer:{email,first_name:name},notification_url:notificationUrl})});
   const payment=await mpr.json().catch(()=>({}));
@@ -253,7 +254,8 @@ async function handler(req){
    if(!Array.isArray(set)||!Number.isSafeInteger(offset)||offset<0)throw err('Consulta inválida.');
    if(eventId&&(table!=='photos'||!uuid(eventId)))throw err('Evento inválido.');
    const scoped=table==='photos'&&eventId;
-   const rows=await list(set[0],'?select='+set[1]+(scoped?',preview_key':'')+(scoped?'&event_id=eq.'+q(eventId):'')+'&order='+set[2]+'&limit=200&offset='+offset);
+   const extra=sportsSchema()&&table==='events'?',promotion_enabled,promotion_tiers':'';
+   const rows=await list(set[0],'?select='+set[1]+extra+(scoped?',preview_key':'')+(scoped?'&event_id=eq.'+q(eventId):'')+'&order='+set[2]+'&limit=200&offset='+offset);
    if(scoped){
     const event=await getEvent(eventId),now=Date.now();
     return json({rows:rows.map(({preview_key,...row})=>{const preview=publicPhoto({...row,preview_key},event?.published===true&&row.event_id===eventId&&row.status==='ready',now);return {...row,preview:preview.preview,preview_fallback:preview.preview_fallback,preview_expires_at:preview.preview_expires_at};}),next:rows.length===200?offset+200:null});
@@ -300,6 +302,18 @@ async function handler(req){
    }
    if(typeof b.description==='string')patch.description=safeName(b.description,1000);
    if(b.price!==undefined){const cents=Math.round(Number(b.price)*100);if(!Number.isSafeInteger(cents)||cents<100||cents>10000000)throw err('Preço inválido.');patch.price_cents=cents;}
+   if(b.promotion_enabled!==undefined||b.promotion_tiers!==undefined){
+    if(!sportsSchema())throw err('Aplique a migração HAX Sports e habilite a configuração antes de ativar promoções.',503);
+    if(typeof b.promotion_enabled!=='boolean'||!Array.isArray(b.promotion_tiers)||b.promotion_tiers.length>10)throw err('Promoção inválida.');
+    const current=await getEvent(b.id);if(!current)throw err('Evento inexistente.',404);
+    let last=1,price=patch.price_cents||current.price_cents;
+    const tiers=b.promotion_tiers.map(t=>({min:Number(t.min),price_cents:Number(t.price_cents)})).sort((a,b)=>a.min-b.min);
+    for(const t of tiers){if(!Number.isInteger(t.min)||t.min<=last||t.min>100||!Number.isInteger(t.price_cents)||t.price_cents<100||t.price_cents>=price)throw err('Faixas devem ter quantidades crescentes e preços decrescentes (mínimo R$ 1).');last=t.min;price=t.price_cents;}
+    if(b.promotion_enabled&&!tiers.length)throw err('Adicione pelo menos uma faixa.');
+    patch.promotion_enabled=b.promotion_enabled;patch.promotion_tiers=tiers;
+   }else if(patch.price_cents&&sportsSchema()){
+    const current=await getEvent(b.id);if(current?.promotion_enabled&&current.promotion_tiers?.some(t=>t.price_cents>=patch.price_cents))throw err('Desative ou ajuste a promoção antes de reduzir o preço base.');
+   }
    if(b.cover_photo_id!==undefined){
     if(b.cover_photo_id!==null){
      if(!uuid(b.cover_photo_id))throw err('Capa inválida.');
