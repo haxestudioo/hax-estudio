@@ -251,7 +251,7 @@ $('#checkout').addEventListener('close',stopPolling);window.addEventListener('fo
 // Contato manual, sem API do WhatsApp. Nunca incluir o token secreto do pedido na mensagem.
 let shopPhone='5544991855451';
 function updateSupportLink(orderId){
- const message='Olá! Meu pagamento na HAX Fotos foi confirmado, mas preciso de ajuda para baixar minhas fotos.'+(orderId?' Pedido: '+orderId+'.':'');
+ const message='Olá! Meu pagamento na HAX Sports foi confirmado, mas preciso de ajuda para baixar minhas fotos.'+(orderId?' Pedido: '+orderId+'.':'');
  $('#download-support-whatsapp').href='https://wa.me/'+shopPhone+'?text='+encodeURIComponent(message);
 }
 function loadContact(){

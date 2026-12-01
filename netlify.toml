@@ -36,3 +36,13 @@
 [dev]
   publish = "dist"
   port = 8888
+
+# Nome comercial novo, mantendo URLs antigas de galerias e pedidos.
+[[redirects]]
+  from = "/sports"
+  to = "/fotos/"
+  status = 302
+[[redirects]]
+  from = "/sports/"
+  to = "/fotos/"
+  status = 302

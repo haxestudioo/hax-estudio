@@ -23,12 +23,18 @@ const uuid=x=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 const noCache={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
 const secureEqual=(a,b)=>{const x=Buffer.from(String(a)),y=Buffer.from(String(b));return x.length===y.length&&timingSafeEqual(x,y);};
 function access(req){return req.headers.get('x-hax-order-token')||new URL(req.url).searchParams.get('chave')||'';}
+// Token de recuperação independente: o hash original nunca é revelado ou substituído.
+function recoveryToken(order){
+ const secret=env('ADMIN_SESSION_SECRET');
+ if(secret.length<32)return '';
+ return 'r1.'+createHmac('sha256',secret).update('hax-sports-recovery:'+order.id+':'+order.access_hash).digest('base64url');
+}
 async function authorizedOrder(req,id){
  if(!uuid(id))throw err('Pedido inválido.',400);
  const order=await single('hax_orders','?id=eq.'+q(id)+'&select=*');
  if(!order)throw err('Pedido não encontrado.',404);
  const token=access(req);
- if(token.length<32||!secureEqual(hash(token),order.access_hash))throw err('Acesso ao pedido não autorizado.',403);
+ if(token.length<32||(!secureEqual(hash(token),order.access_hash)&&!(order.status==='approved'&&recoveryToken(order)&&secureEqual(token,recoveryToken(order)))))throw err('Acesso ao pedido não autorizado.',403);
  return order;
 }
 function safeName(s,max=120){return String(s||'').replace(/[<>\r\n]/g,'').trim().slice(0,max);}
@@ -165,7 +171,7 @@ async function handler(req){
   const token=randomBytes(32).toString('base64url');
   const created=await db('rpc/hax_create_order',{method:'POST',body:{p_event_id:eventId,p_photo_ids:ids,p_name:name,p_whatsapp:whatsapp,p_email:email,p_access_hash:hash(token)}});
   const orderId=created.id;
-  const mpr=await fetch('https://api.mercadopago.com/v1/payments',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+required('MP_ACCESS_TOKEN'),'X-Idempotency-Key':orderId},body:JSON.stringify({transaction_amount:created.total_cents/100,description:'HAX Fotos - Pedido '+orderId.slice(0,8),payment_method_id:'pix',external_reference:orderId,payer:{email,first_name:name},notification_url:notificationUrl})});
+  const mpr=await fetch('https://api.mercadopago.com/v1/payments',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+required('MP_ACCESS_TOKEN'),'X-Idempotency-Key':orderId},body:JSON.stringify({transaction_amount:created.total_cents/100,description:'HAX Sports - Pedido '+orderId.slice(0,8),payment_method_id:'pix',external_reference:orderId,payer:{email,first_name:name},notification_url:notificationUrl})});
   const payment=await mpr.json().catch(()=>({}));
   if(!mpr.ok||!payment?.id){
    const code=payment?.cause?.[0]?.code;
@@ -329,6 +335,15 @@ async function handler(req){
   if(id==='hide-photo'&&req.method==='POST'){
    checkOrigin(req);const b=await req.json();if(!uuid(b.id))throw err('Foto inválida.');
    await change('hax_photos','?id=eq.'+q(b.id),{status:b.hidden?'hidden':'ready'});return json({ok:true});
+  }
+  if(id==='recovery-link'&&req.method==='POST'){
+   checkOrigin(req);const b=await req.json();if(!uuid(b.id))throw err('Pedido inválido.');
+   const order=await single('hax_orders','?id=eq.'+q(b.id)+'&select=*');
+   if(!order||order.status!=='approved')throw err('Somente pedidos aprovados podem ser recuperados.',403);
+   const verified=await checkOrderPayment(order);
+   if(verified.status!=='approved')throw err('Pagamento não está aprovado.',409);
+   const token=recoveryToken(verified);if(!token)throw err('Configuração de segurança pendente.',503);
+   return json({link:u.origin+'/fotos/?pedido='+verified.id+'&chave='+q(token)});
   }
   if(id==='order-status'&&req.method==='POST'){
    checkOrigin(req);const b=await req.json();const order=await single('hax_orders','?id=eq.'+q(b.id)+'&select=*');

@@ -68,8 +68,18 @@ export function monthSummary(d,month,today){
  const fixedGap=Math.max(0,d.settings.fixed-fixedPaid);
  const cumulative=(rows,key)=>sum(rows.filter(x=>x[key]&&x[key]<=today))-sum(rows.filter(x=>x[key]&&x.voidedOn&&x.voidedOn<=today));
  const cashBalance=d.settings.openingBalance+cumulative(d.receipts,'date')+cumulative(d.otherIncome||[],'date')-cumulative(d.expenses,'paidOn')-cumulative(linkedFees,'date');
+ // O saldo anterior é uma fonte de recursos, não uma receita nova.
+ const cutoff=month+'-01';
+ const before=(rows,key)=>sum(rows.filter(x=>x[key]&&x[key]<cutoff&&x[key]<=today))-sum(rows.filter(x=>x[key]&&x.voidedOn&&x.voidedOn<cutoff&&x.voidedOn<=today));
+ const openingCash=d.settings.openingBalance+before(d.receipts,'date')+before(d.otherIncome||[],'date')-before(d.expenses,'paidOn')-before(linkedFees,'date');
+ const carryCategories=new Set(['salary','adobe','das','hosting','fixed','equipment']);
+ const fixedFromMonth=Math.max(0,net(d.expenses,'paidOn',x=>carryCategories.has(x.category)));
+ const priorCashUsed=Math.min(Math.max(0,openingCash),fixedFromMonth);
+ const priorCashRemaining=openingCash-priorCashUsed;
+ const currentMonthResult=income-out+priorCashUsed;
+ const closingCash=openingCash+income-out;
  const teamBudget=d.contracts.filter(x=>booked(x)&&inMonth(serviceDate(x))).reduce((s,x)=>s+sum(x.team,'rate'),0);
- return {income,serviceIncome,otherIncome,sold,out,salary,operating,operatingExpenses,fees,netIncome,unknownFees,cashResult:income-out,operatingResult:income-operating,receivable,due,overdue,payable,totalPayable,reserve,provision,salaryGap,fixedGap,available:income-out-reserve-provision-salaryGap-fixedGap,cashBalance,teamBudget,byCategory:Object.fromEntries(Object.keys(categories).map(k=>[k,net(d.expenses,'paidOn',x=>x.category===k)+(k==='fees'?net(linkedFees,'date'):0)]))};
+ return {openingCash,priorCashUsed,priorCashRemaining,currentMonthResult,closingCash,income,serviceIncome,otherIncome,sold,out,salary,operating,operatingExpenses,fees,netIncome,unknownFees,cashResult:income-out,operatingResult:income-operating,receivable,due,overdue,payable,totalPayable,reserve,provision,salaryGap,fixedGap,available:income-out-reserve-provision-salaryGap-fixedGap,cashBalance,teamBudget,byCategory:Object.fromEntries(Object.keys(categories).map(k=>[k,net(d.expenses,'paidOn',x=>x.category===k)+(k==='fees'?net(linkedFees,'date'):0)]))};
 }
 export function occupiedDates(d,month){return Object.fromEntries(Object.entries(availabilityIndex(d)).filter(([day,status])=>day.startsWith(month+'-')&&status==='busy'));}
 export function teamConflict(d,c){const span=bookingInterval(c);if(!span||!booked(c))return [];return d.contracts.filter(x=>x.id!==c.id&&booked(x)&&overlap(span,bookingInterval(x))&&x.team.some(t=>c.team.some(u=>u.id===t.id)));}
@@ -96,7 +106,7 @@ export function freelancerPayments(d,month){
  })).filter(x=>serviceDate(x.c).slice(0,7)===month||x.remaining>0||x.expenses.some(e=>e.paidOn?.slice(0,7)===month));
 }
 
-export const centers={photo:'Fotografia',video:'Filmagem',story:'Storymaker',combo:'Fotografia + filmagem',other:'Outros serviços',hax:'HAX Fotos',general:'Geral / não alocado'};
+export const centers={photo:'Fotografia',video:'Filmagem',story:'Storymaker',combo:'Fotografia + filmagem',other:'Outros serviços',hax:'HAX Sports',general:'Geral / não alocado'};
 export const stages={waiting:'Aguardando início / evento',editing:'Em edição',approval:'Aguardando aprovação',delivered:'Entregue'};
 export const centerFor=c=>c?.center||(/story/i.test(c?.plan||'')?'story':['romance','eternidade'].includes(c?.catalog)?'photo':['harmonia','legado'].includes(c?.catalog)?'combo':['highlights','essencial','promessa'].includes(c?.catalog)?'video':'general');
 export function syncTeamExpenses(d,uid,today){
@@ -310,7 +320,7 @@ export function filterContracts(d,{query='',center='',status='',finance='',deliv
 
 /* Public tariffs, checked 2026-11-28. Rates in basis points; fixed fees in cents.
  * Null = not verified for this account, never silently assumed free. */
-export const feeChannels={direct:'Pix direto / dinheiro / sem tarifa',inter_boleto:'Inter · boleto código de barras',inter_boleto_pix:'Inter · boleto QR Pix',inter_debit:'Inter Tap to Pay · débito',inter_credit:'Inter Tap to Pay · crédito',mp_pix:'Mercado Pago Link · Pix',mp_credit:'Mercado Pago Link · crédito',mp_debit:'Mercado Pago Link · débito virtual CAIXA',mp_boleto:'Mercado Pago Link · boleto',hax_pix:'HAX Fotos · Pix do site',manual:'Outra tarifa / valor manual'};
+export const feeChannels={direct:'Pix direto / dinheiro / sem tarifa',inter_boleto:'Inter · boleto código de barras',inter_boleto_pix:'Inter · boleto QR Pix',inter_debit:'Inter Tap to Pay · débito',inter_credit:'Inter Tap to Pay · crédito',mp_pix:'Mercado Pago Link · Pix',mp_credit:'Mercado Pago Link · crédito',mp_debit:'Mercado Pago Link · débito virtual CAIXA',mp_boleto:'Mercado Pago Link · boleto',hax_pix:'HAX Sports · Pix do site',manual:'Outra tarifa / valor manual'};
 export const feeDefaults={interQuota:30,interBarcode:249,interQr:99,interDebit:63,interCredit:[135,...Array(11).fill(null)],interDebitConfirmed:false,interCreditConfirmed:false,mpCredit:498,mpPix:99,mpDebit:399,mpBoleto:399,mpExtra:[0,253,462,669,866,996,1124,1250,1373,1493,1612,1728,1862,1980,2079,2207,2316,2428],mpSellerInterest:true,haxPix:99};
 export const feeSettings=d=>({...feeDefaults,...d.settings.fees});
 export function validateFeeSettings(s){
