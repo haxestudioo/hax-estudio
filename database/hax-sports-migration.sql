@@ -44,4 +44,16 @@ end; $$;
 revoke all on function public.hax_create_sports_order(uuid,uuid[],text,text,text,text) from public, anon, authenticated;
 grant execute on function public.hax_create_sports_order(uuid,uuid[],text,text,text,text) to service_role;
 
+alter table public.hax_orders add column if not exists payment_method text not null default 'pix' check(payment_method in ('pix','card'));
+alter table public.hax_orders add column if not exists preference_id text;
+create or replace function public.hax_create_sports_card_order(p_event_id uuid,p_photo_ids uuid[],p_name text,p_whatsapp text,p_email text,p_access_hash text)
+returns jsonb language plpgsql security definer set search_path=public as $
+declare v jsonb;
+begin
+ v:=public.hax_create_sports_order(p_event_id,p_photo_ids,p_name,p_whatsapp,p_email,p_access_hash);
+ update public.hax_orders set payment_method='card' where id=(v->>'id')::uuid;
+ return v;
+end; $;
+revoke all on function public.hax_create_sports_card_order(uuid,uuid[],text,text,text,text) from public,anon,authenticated;
+grant execute on function public.hax_create_sports_card_order(uuid,uuid[],text,text,text,text) to service_role;
 commit;

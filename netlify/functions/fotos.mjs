@@ -39,7 +39,8 @@ async function authorizedOrder(req,id){
 }
 function safeName(s,max=120){return String(s||'').replace(/[<>\r\n]/g,'').trim().slice(0,max);}
 const sportsSchema=()=>env('HAX_SPORTS_SCHEMA')==='1';
-function publicEvent(e){return {promotion_enabled:sportsSchema()&&e.promotion_enabled===true,promotion_tiers:sportsSchema()&&e.promotion_enabled?e.promotion_tiers||[]:[],id:e.id,title:e.title,slug:e.slug,description:e.description,event_date:e.event_date,price_cents:e.price_cents,cover_photo_id:e.cover_photo_id};}
+const cardEnabled=()=>sportsSchema()&&env('HAX_SPORTS_CARD')==='1'&&env('CONTEXT')==='production';
+function publicEvent(e){return {card_enabled:cardEnabled(),promotion_enabled:sportsSchema()&&e.promotion_enabled===true,promotion_tiers:sportsSchema()&&e.promotion_enabled?e.promotion_tiers||[]:[],id:e.id,title:e.title,slug:e.slug,description:e.description,event_date:e.event_date,price_cents:e.price_cents,cover_photo_id:e.cover_photo_id};}
 function publicPhoto(p,published=false,now=Date.now()){
  const fallback='/api/fotos/preview/'+p.id;
  const signed=published?previewLink(p.preview_key,now):null;
@@ -70,7 +71,7 @@ async function getPayment(id){
  return resp.json();
 }
 async function syncPayment(order,payment){
- if(String(payment.id)!==String(order.payment_id)||String(payment.external_reference)!==order.id||payment.payment_method_id!=='pix')
+ if(String(payment.id)!==String(order.payment_id)||String(payment.external_reference)!==order.id||(order.payment_method==='card'?payment.payment_type_id!=='credit_card':payment.payment_method_id!=='pix'))
    throw err('Pagamento não corresponde ao pedido.',409);
  if(Number(payment.transaction_amount)!==order.total_cents/100)throw err('Valor do pagamento inconsistente.',409);
  if(payment.live_mode!==true)throw err('Pagamento não é de produção.',409);
@@ -92,7 +93,20 @@ function verifyWebhook(req,dataId){
  const expected=createHmac('sha256',required('MP_WEBHOOK_SECRET')).update(manifest).digest('hex');
  return secureEqual(parts.v1,expected);
 }
+async function attachCardPayment(order,payment){
+ if(order.payment_method!=='card'||!order.preference_id||order.status!=='pending'||order.payment_id||payment.live_mode!==true||payment.status!=='approved'||payment.payment_type_id!=='credit_card'||payment.external_reference!==order.id||Number(payment.transaction_amount)!==order.total_cents/100||payment.currency_id!=='BRL'||!/^\d+$/.test(String(payment.id)))return order;
+ const rows=await change('hax_orders','?id=eq.'+q(order.id)+'&payment_id=is.null&status=eq.pending',{payment_id:String(payment.id)});
+ if(rows?.[0])return syncPayment(rows[0],payment);
+ return await single('hax_orders','?id=eq.'+q(order.id)+'&select=*')||order;
+}
 async function checkOrderPayment(order){
+ if(!order.payment_id&&order.payment_method==='card'&&order.preference_id&&order.status==='pending'){
+  try{
+   const res=await fetch('https://api.mercadopago.com/v1/payments/search?external_reference='+q(order.id)+'&status=approved&limit=10',{headers:{Authorization:'Bearer '+required('MP_ACCESS_TOKEN')}});
+   if(res.ok)for(const p of (await res.json()).results||[]){const next=await attachCardPayment(order,p);if(next.payment_id)return next;}
+  }catch(e){console.error('Card reconcile',e.message);}
+  return order;
+ }
  if(!order.payment_id)return order;
  try{return await syncPayment(order,await getPayment(order.payment_id));}catch(e){console.error('Payment reconcile',e.message);return order;}
 }
@@ -122,6 +136,13 @@ async function handler(req){
   if(!verifyWebhook(req,paymentId))throw err('Assinatura inválida.',401);
   const order=await single('hax_orders','?payment_id=eq.'+q(paymentId)+'&select=*');
   if(order)await syncPayment(order,await getPayment(paymentId));
+  else if(sportsSchema()){
+   const payment=await getPayment(paymentId);
+   if(uuid(payment.external_reference)&&payment.payment_type_id==='credit_card'&&payment.status==='approved'){
+    const candidate=await single('hax_orders','?id=eq.'+q(payment.external_reference)+'&select=*');
+    if(candidate)await attachCardPayment(candidate,payment);
+   }
+  }
   return json({ok:true});
  }
  if(kind==='events'&&req.method==='GET'){
@@ -162,7 +183,7 @@ async function handler(req){
  if(kind==='checkout'&&req.method==='POST'){
   checkOrigin(req);required('MP_ACCESS_TOKEN');required('MP_WEBHOOK_SECRET');
   if(!required('MP_ACCESS_TOKEN').startsWith('APP_USR-'))throw err('Configure uma credencial de produção do Mercado Pago.',503);
-  const body=await req.json();const eventId=body.eventId,ids=body.photoIds;
+  const body=await req.json();const eventId=body.eventId,ids=body.photoIds;const method=body.method==='card'?'card':'pix';if(method==='card'&&!cardEnabled())throw err('Cartão ainda não habilitado neste ambiente.',503);
   if(!uuid(eventId)||!Array.isArray(ids)||ids.length<1||ids.length>100||new Set(ids).size!==ids.length||!ids.every(uuid))throw err('Seleção de fotos inválida.');
   const name=safeName(body.name,100),whatsapp=String(body.whatsapp||'').replace(/\D/g,'');
   const email=String(body.email||'').trim().toLowerCase();
@@ -170,8 +191,21 @@ async function handler(req){
     throw err('Informe nome, WhatsApp com DDD e e-mail válidos.');
   const notificationUrl=paymentNotificationUrl(); // Validar o endereço antes de criar o pedido.
   const token=randomBytes(32).toString('base64url');
-  const created=await db(sportsSchema()?'rpc/hax_create_sports_order':'rpc/hax_create_order',{method:'POST',body:{p_event_id:eventId,p_photo_ids:ids,p_name:name,p_whatsapp:whatsapp,p_email:email,p_access_hash:hash(token)}});
+  const created=await db(method==='card'?'rpc/hax_create_sports_card_order':sportsSchema()?'rpc/hax_create_sports_order':'rpc/hax_create_order',{method:'POST',body:{p_event_id:eventId,p_photo_ids:ids,p_name:name,p_whatsapp:whatsapp,p_email:email,p_access_hash:hash(token)}});
   const orderId=created.id;
+  if(method==='card'){
+   const returnUrl=required('PUBLIC_SITE_URL').replace(/\/$/,'')+'/fotos/?cartao='+orderId;
+   const types=['ticket','bank_transfer','atm','debit_card','prepaid_card','account_money','digital_currency','voucher','consumer_credits'];
+   const pr=await fetch('https://api.mercadopago.com/checkout/preferences',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+required('MP_ACCESS_TOKEN'),'X-Idempotency-Key':orderId},body:JSON.stringify({items:[{id:orderId,title:'HAX Sports - '+ids.length+' foto(s)',quantity:1,currency_id:'BRL',unit_price:created.total_cents/100}],payer:{email},external_reference:orderId,notification_url:notificationUrl+'?source_news=webhooks',back_urls:{success:returnUrl,pending:returnUrl,failure:returnUrl},auto_return:'approved',payment_methods:{excluded_payment_types:types.map(id=>({id}))},expires:true,expiration_date_from:new Date().toISOString(),expiration_date_to:new Date(Date.now()+60*60*1000).toISOString()})});
+   const pref=await pr.json().catch(()=>({}));
+   let url;try{url=new URL(pref.init_point);}catch{}
+   if(!pr.ok||!pref.id||!url||url.protocol!=='https:'||!['www.mercadopago.com.br','mercadopago.com.br','www.mercadopago.com','mercadopago.com'].includes(url.hostname)){
+    await change('hax_orders','?id=eq.'+q(orderId),{status:'cancelled',payment_status:'card_preference_error'});
+    throw err('Não foi possível abrir o pagamento por cartão.',502);
+   }
+   await change('hax_orders','?id=eq.'+q(orderId),{preference_id:String(pref.id),payment_status:'pending'});
+   return json({orderId,token,total_cents:created.total_cents,checkout_url:url.href,method:'card'});
+  }
   const mpr=await fetch('https://api.mercadopago.com/v1/payments',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+required('MP_ACCESS_TOKEN'),'X-Idempotency-Key':orderId},body:JSON.stringify({transaction_amount:created.total_cents/100,description:'HAX Sports - Pedido '+orderId.slice(0,8),payment_method_id:'pix',external_reference:orderId,payer:{email,first_name:name},notification_url:notificationUrl})});
   const payment=await mpr.json().catch(()=>({}));
   if(!mpr.ok||!payment?.id){
@@ -196,9 +230,9 @@ async function handler(req){
  if(kind==='order'&&req.method==='GET'){
   let order=await authorizedOrder(req,id);
   if(order.status==='pending')order=await checkOrderPayment(order);
-  if(req.headers.get('x-hax-status-only')==='1'&&order.status!=='approved')return json({id:order.id,status:order.status,expires_at:order.expires_at});
+  if(req.headers.get('x-hax-status-only')==='1'&&order.status!=='approved')return json({id:order.id,status:order.status,payment_method:order.payment_method||'pix',expires_at:order.expires_at});
   const items=await filesForOrder(order.id);
-   return json({id:order.id,event_id:order.event_id,status:order.status,total_cents:order.total_cents,created_at:order.created_at,paid_at:order.paid_at,pix_code:order.pix_code,pix_qr_base64:order.pix_qr_base64,expires_at:order.expires_at,items:items.map(i=>{
+   return json({id:order.id,event_id:order.event_id,status:order.status,payment_method:order.payment_method||'pix',total_cents:order.total_cents,created_at:order.created_at,paid_at:order.paid_at,pix_code:order.pix_code,pix_qr_base64:order.pix_qr_base64,expires_at:order.expires_at,items:items.map(i=>{
     const download=order.status==='approved'?'/api/fotos/download/'+i.photo_id+'?pedido='+order.id+'&chave='+encodeURIComponent(access(req)):null;
     return {id:i.photo_id,name:i.filename_snapshot,download,original:download?download+'&modo=visualizar':null};
    })});
@@ -254,7 +288,7 @@ async function handler(req){
    if(!Array.isArray(set)||!Number.isSafeInteger(offset)||offset<0)throw err('Consulta inválida.');
    if(eventId&&(table!=='photos'||!uuid(eventId)))throw err('Evento inválido.');
    const scoped=table==='photos'&&eventId;
-   const extra=sportsSchema()&&table==='events'?',promotion_enabled,promotion_tiers':'';
+   const extra=sportsSchema()?(table==='events'?',promotion_enabled,promotion_tiers':table==='orders'?',payment_method':''):'';
    const rows=await list(set[0],'?select='+set[1]+extra+(scoped?',preview_key':'')+(scoped?'&event_id=eq.'+q(eventId):'')+'&order='+set[2]+'&limit=200&offset='+offset);
    if(scoped){
     const event=await getEvent(eventId),now=Date.now();
