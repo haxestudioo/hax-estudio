@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict,contractSummary,standardSchedule,firstBoletoDate,maxBoletoInstallments,entryProgress,confirmPaidEntries,receiptMethod,paymentDeadline,contractFinancial,amendContract,cancelContract,amendmentBase,bookingInterval,dateCapacityConflict,availabilityIndex,commercialSummary,filterContracts,eventOnDay,syncTeamExpenses,estimateFee,effectiveFee,validatePaymentTerms,centerSummary} from '../public/admin/management-model.js';
+import {blank,schedule,validateManagement,monthSummary,occupiedDates,teamConflict,contractSummary,standardSchedule,firstBoletoDate,maxBoletoInstallments,entryProgress,confirmPaidEntries,receiptMethod,paymentDeadline,contractFinancial,amendContract,cancelContract,amendmentBase,bookingInterval,dateCapacityConflict,availabilityIndex,commercialSummary,filterContracts,eventOnDay,syncTeamExpenses,estimateFee,effectiveFee,validatePaymentTerms,centerSummary,fundBalances,fundPlan,freeCashAt,validateNewFundMovements} from '../public/admin/management-model.js';
 test('parcelas preservam centavos e vencimento no último dia do mês',()=>{
  const p=schedule(10001,3,'2027-01-31','boleto');
  assert.deepEqual(p.map(x=>x.due),['2027-01-31','2027-02-28','2027-03-31']);
@@ -99,4 +99,36 @@ test('entrada abaixo ou acima de 30%, boletos desiguais e pagamento integral',()
  const signedOn='2026-11-28',eventDate='2027-04-10',c={paymentPlan:'standard',amount:500000,signedOn,eventDate,installments:[{kind:'entry',amount:200000,due:signedOn,method:'pix'},{kind:'balance',amount:100000,due:'2027-01-10',method:'boleto'},{kind:'balance',amount:200000,due:'2027-03-15',method:'boleto'}]};
  validatePaymentTerms(c);const lower={...c,installments:[{...c.installments[0],amount:100000},c.installments[1],{...c.installments[2],amount:300000}]};validatePaymentTerms(lower);assert.throws(()=>validatePaymentTerms({...c,installments:[{...c.installments[0],amount:0},c.installments[1],{...c.installments[2],amount:400000}]}));assert.throws(()=>validatePaymentTerms({...c,installments:[{...c.installments[0],amount:100000},...c.installments.slice(1)]}));assert.throws(()=>validatePaymentTerms({...c,installments:[...c.installments.slice(0,2),{...c.installments[2],due:'2027-04-11'}]}));
  validatePaymentTerms({...c,installments:[{...c.installments[0],amount:c.amount}]});
+});
+
+
+test('reservas de novembro são metas de dezembro e só os aportes reais reduzem caixa livre',()=>{
+ const d=blank(),today='2026-12-01';
+ d.otherIncome.push({id:'nov',amount:290000,date:'2026-11-20',description:'Receita de novembro',center:'general'});
+ // Usar um centro válido independentemente das demais regras do catálogo.
+ const plan=fundPlan(d,'2026-11',today);assert.equal(plan.reserve.target,29000);assert.equal(plan.provision.target,23200);
+ d.expenses.push({id:'fixed',category:'fixed',description:'Fixos de dezembro',amount:210000,due:today,paidOn:today});
+ let m=monthSummary(d,'2026-12',today);
+ assert.equal(m.closingCash,80000);assert.equal(m.previousPlan.reserve.pending,29000);assert.equal(m.fundBalance.reserve,0);
+ const a={id:'a1',fund:'reserve',kind:'deposit',amount:29000,date:today,sourceMonth:'2026-11',notes:''};
+ const b={id:'a2',fund:'provision',kind:'deposit',amount:10000,date:today,sourceMonth:'2026-11',notes:''};
+ d.fundMovements.push(a,b);validateNewFundMovements(d,[],today);
+ m=monthSummary(d,'2026-12',today);
+ assert.equal(m.closingCash,41000);assert.equal(m.totalClosingCash,80000);assert.equal(m.priorFundUsed,39000);assert.equal(m.priorCashRemaining,41000);assert.equal(m.previousPlan.reserve.pending,0);assert.equal(m.previousPlan.provision.pending,13200);
+ assert.deepEqual(fundBalances(d,today),{reserve:29000,provision:10000});assert.equal(freeCashAt(d,today),41000);
+ assert.equal(monthSummary(d,'2026-11',today).closingCash,290000);
+ d.fundMovements.push({id:'a3',fund:'reserve',kind:'release',amount:9000,date:'2026-12-02',sourceMonth:'',notes:'Retorno'});
+ assert.equal(freeCashAt(d,'2026-12-02'),50000);assert.equal(fundBalances(d,'2026-12-02').reserve,20000);
+ assert.equal(fundPlan(d,'2026-11','2026-12-02').reserve.deposited,29000);
+ assert.equal(monthSummary(d,'2026-12','2026-12-02').totalClosingCash,80000);
+});
+test('bloqueia aporte sem caixa e competência futura, e resgate sem saldo',()=>{
+ const d=blank(),today='2026-12-01';
+ d.settings.openingBalance=10000;
+ const a={id:'a',fund:'reserve',kind:'deposit',amount:11000,date:today,sourceMonth:'2026-11',notes:''};
+ d.fundMovements.push(a);assert.throws(()=>validateNewFundMovements(d,[],today),/insuficiente/);
+ a.amount=10000;validateManagement(d);validateNewFundMovements(d,[],today);
+ d.fundMovements.push({id:'b',fund:'reserve',kind:'release',amount:10001,date:today,sourceMonth:'',notes:''});
+ assert.throws(()=>validateManagement(d),/Resgate superior/);d.fundMovements.pop();
+ a.sourceMonth='2026-12';assert.throws(()=>validateManagement(d),/Competência/);
 });

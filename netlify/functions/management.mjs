@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {queryEventConflict} from '../lib/calendar.mjs';
 import {store} from '../lib/storage.mjs';
 import {authenticated,sameOrigin,json,encrypt,decrypt,env} from '../lib/security.mjs';
-import {blank,validateManagement,availabilityIndex,syncTeamExpenses,teamConflict,booked,validatePaymentTerms,entryProgress,confirmPaidEntries,dateCapacityConflict,paidFor,bookingInterval} from '../../public/admin/management-model.js';
+import {blank,validateManagement,availabilityIndex,syncTeamExpenses,teamConflict,booked,validatePaymentTerms,entryProgress,confirmPaidEntries,dateCapacityConflict,paidFor,bookingInterval,validateNewFundMovements} from '../../public/admin/management-model.js';
 export const managementKey='private-management-v1';
 const key=()=>env('MANAGEMENT_ENCRYPTION_KEY')||env('ADMIN_SESSION_SECRET');
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -14,7 +14,7 @@ export async function readManagement(storage){
 }
 function changes(old,next,action){
  const history=[...(old.audit||[])],at=new Date().toISOString();
- for(const entity of ['clients','freelancers','contracts','expenses','receipts','otherIncome']){
+ for(const entity of ['clients','freelancers','contracts','expenses','receipts','otherIncome','fundMovements']){
   const before=new Map((old[entity]||[]).map(x=>[x.id,x])),after=new Map((next[entity]||[]).map(x=>[x.id,x]));
   for(const id of new Set([...before.keys(),...after.keys()])){
    const a=before.get(id),b=after.get(id);if(JSON.stringify(a)===JSON.stringify(b))continue;
@@ -27,6 +27,10 @@ function changes(old,next,action){
 export async function writeManagement(storage,data,revision,{action='',restore=false}={}){
  const old=await readManagement(storage);if(old.revision!==revision)throw Error('Outro acesso alterou os dados. Recarregue antes de tentar novamente.');
  validateManagement(data);
+ if(!restore){
+  for(const r of old.data.fundMovements||[]){const n=data.fundMovements.find(x=>x.id===r.id);if(!n||JSON.stringify(n)!==JSON.stringify(r))throw Error('Movimentações de reserva são permanentes. Registre o retorno ao caixa para corrigir ou utilizar valores.');}
+  validateNewFundMovements(data,old.data.fundMovements||[],day());
+ }
  if(!restore){for(const entity of ['receipts','expenses','otherIncome'])for(const r of old.data[entity]||[]){
   if(entity==='expenses'&&!r.paidOn)continue;
   const n=data[entity].find(x=>x.id===r.id);
@@ -59,7 +63,7 @@ export async function writeManagement(storage,data,revision,{action='',restore=f
   if(booked(c)&&(!booked(previous||{})||['eventDate','endDate','start','end','bookingMode'].some(k=>previous[k]!==c[k]))&&dateCapacityConflict(data,c))throw Error('Capacidade da agenda atingida. Mantenha aguardando entrada e revise a disponibilidade.');
  }
  for(const c of data.contracts)if(booked(c)&&teamConflict(data,c).length)throw Error('Conflito de escala de freelancer.');
- for(const x of [...data.receipts,...data.expenses,...data.otherIncome])if([x.date,x.paidOn,x.voidedOn,x.feeCorrection?.date].some(v=>v&&v>day()))throw Error('Movimento financeiro futuro não permitido.');
+ for(const x of [...data.receipts,...data.expenses,...data.otherIncome,...data.fundMovements])if([x.date,x.paidOn,x.voidedOn,x.feeCorrection?.date].some(v=>v&&v>day()))throw Error('Movimento financeiro futuro não permitido.');
  data.audit=changes(old.data,data,action);validateManagement(data);
  if(JSON.stringify(data).length>2900000)throw Error('Base próxima do limite. Exporte os dados antes de adicionar registros.');
  const next=availabilityIndex(data);

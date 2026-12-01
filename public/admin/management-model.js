@@ -1,7 +1,7 @@
 // Valores monetários em centavos. Sem conexão com bancos ou emissão de boletos.
 export const defaults={salary:300000,fixed:50000,monthlyContracts:4,reserve:10,provision:8,profit:15,capacity:1,openingBalance:0,settlementDays:0};
 export const categories={freelancer:'Freelancers',materials:'Materiais',rental:'Aluguel de equipamentos',transport:'Deslocamento',food:'Alimentação',editing:'Edição terceirizada',equipment:'Compra/manutenção de equipamentos',adobe:'Adobe',traffic:'Tráfego pago',das:'DAS / impostos',hosting:'Hospedagem / serviços',fixed:'Outros custos fixos',salary:'Retirada do titular',fees:'Taxas financeiras',refund:'Devoluções a clientes',other:'Outros'};
-export const blank=()=>({version:1,settings:{...defaults},clients:[],freelancers:[],contracts:[],expenses:[],receipts:[],otherIncome:[],audit:[]});
+export const blank=()=>({version:1,settings:{...defaults},clients:[],freelancers:[],contracts:[],expenses:[],receipts:[],otherIncome:[],fundMovements:[],audit:[]});
 const ok=(condition,msg)=>{if(!condition)throw Error(msg);};
 export const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
 const validTime=v=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
@@ -19,8 +19,9 @@ export function validateManagement(d){
  ok(s.reserve+s.provision+s.profit<100,'Percentuais devem somar menos de 100%.');
  for(const k of ['clients','freelancers','contracts','expenses','receipts']){ok(list(d[k]),'Lista inválida: '+k);const seen=new Set();for(const row of d[k]){ok(row&&id(row.id)&&!seen.has(row.id),'ID inválido ou duplicado.');seen.add(row.id);}}
  const interCodes=new Set(),referenceCodes=new Set();
- for(const k of ['otherIncome','audit'])if(d[k]===undefined)d[k]=[];
+ for(const k of ['otherIncome','fundMovements','audit'])if(d[k]===undefined)d[k]=[];
  ok(list(d.otherIncome)&&list(d.audit,500),'Histórico inválido.');
+ validateFunds(d);
  const extraIds=new Set();for(const x of d.otherIncome){ok(id(x.id)&&!extraIds.has(x.id)&&cash(x.amount,1)&&validDate(x.date)&&str(x.description,500)&&Object.hasOwn(centers,x.center),'Receita avulsa inválida.');extraIds.add(x.id);}
  for(const x of d.audit)ok(id(x.id)&&str(x.at,40)&&str(x.action,80)&&str(x.entity,80)&&str(x.recordId,80),'Histórico inválido.');
  const clients=new Set(d.clients.map(x=>x.id)),people=new Set(d.freelancers.map(x=>x.id)),contracts=new Map(d.contracts.map(x=>[x.id,x]));
@@ -55,6 +56,65 @@ export function schedule(amount,count,first,method){
 }
 export const booked=x=>['confirmed','completed'].includes(x.status);
 export function paidFor(d,c,p){return d.receipts.filter(r=>!r.voidedOn&&r.contractId===c&&r.installmentId===p).reduce((a,r)=>a+r.amount,0);}
+export const fundLabels={reserve:'Reserva da empresa',provision:'Provisão'};
+export function previousMonth(month){
+ const [y,m]=month.split('-').map(Number);
+ return new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,7);
+}
+const fundSign=x=>x.kind==='deposit'?x.amount:-x.amount;
+const fundSum=(rows)=>rows.reduce((s,x)=>s+fundSign(x),0);
+function fundRows(d){return d.fundMovements||[];}
+export function fundBalances(d,cutoff){
+ const rows=fundRows(d).filter(x=>x.date<=cutoff);
+ return Object.fromEntries(Object.keys(fundLabels).map(k=>[k,fundSum(rows.filter(x=>x.fund===k))]));
+}
+export function validateFunds(d){
+ const rows=fundRows(d),seen=new Set();
+ ok(list(rows),'Lista de reservas inválida.');
+ for(const x of rows){
+  ok(x&&id(x.id)&&!seen.has(x.id)&&Object.hasOwn(fundLabels,x.fund)&&['deposit','release'].includes(x.kind)&&cash(x.amount,1)&&validDate(x.date)&&str(x.notes,500),'Movimentação de reserva inválida.');
+  seen.add(x.id);
+  ok(x.kind==='deposit'?typeof x.sourceMonth==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x.sourceMonth)&&x.sourceMonth<x.date.slice(0,7):x.sourceMonth==='','Competência deve ser anterior à data do aporte.');
+ }
+ const balances={reserve:0,provision:0};
+ for(const x of [...rows].sort((a,b)=>a.date.localeCompare(b.date))){
+  balances[x.fund]+=fundSign(x);ok(balances[x.fund]>=0,'Resgate superior ao valor efetivamente guardado.');
+ }
+ return d;
+}
+function netReceivedForMonth(d,month){
+ const inMonth=v=>v?.slice(0,7)===month;
+ return [...d.receipts,...(d.otherIncome||[])].reduce((s,x)=>s+(inMonth(x.date)?x.amount:0)-(inMonth(x.voidedOn)?x.amount:0),0);
+}
+export function fundPlan(d,sourceMonth,today){
+ const base=Math.max(0,netReceivedForMonth(d,sourceMonth));
+ const rows=fundRows(d).filter(x=>x.kind==='deposit'&&x.sourceMonth===sourceMonth&&x.date<=today);
+ return {sourceMonth,base,...Object.fromEntries(Object.keys(fundLabels).map(k=>{
+  const target=Math.round(base*d.settings[k]/100),deposited=rows.filter(x=>x.fund===k).reduce((s,x)=>s+x.amount,0);
+  return [k,{target,deposited,pending:Math.max(0,target-deposited),status:target===0?(deposited?'extra':'none'):deposited>=target?'complete':deposited?'partial':'pending'}];
+ }))};
+}
+export function consolidatedCashAt(d,cutoff){
+ const sum=(rows,key)=>rows.reduce((s,x)=>s+(x[key]&&x[key]<=cutoff?x.amount:0)-(x[key]&&x.voidedOn&&x.voidedOn<=cutoff?x.amount:0),0);
+ return d.settings.openingBalance+sum(d.receipts,'date')+sum(d.otherIncome||[],'date')-sum(d.expenses,'paidOn')-sum(feeMovements(d),'date');
+}
+export function freeCashAt(d,cutoff){
+ const b=fundBalances(d,cutoff);return consolidatedCashAt(d,cutoff)-b.reserve-b.provision;
+}
+// Verifica novos aportes sem impedir que despesas reais ou estornos posteriores revelem insuficiência de caixa.
+export function validateNewFundMovements(d,previous=[],today){
+ const old=new Set(previous.map(x=>x.id)),rows=fundRows(d);
+ for(const x of rows){
+  if(x.date>today)throw Error('Movimentação de reserva futura não permitida.');
+ }
+ const newRows=rows.filter(x=>!old.has(x.id)).sort((a,b)=>a.date.localeCompare(b.date));
+ const working={...d,fundMovements:rows.filter(x=>old.has(x.id))};
+ for(const x of newRows){
+  if(x.kind==='deposit'&&x.amount>Math.max(0,freeCashAt(working,x.date)))throw Error('Caixa livre insuficiente na data informada. Registre somente o valor que conseguiu separar.');
+  working.fundMovements.push(x);
+ }
+ return d;
+}
 export function monthSummary(d,month,today){
  const sum=(a,key='amount')=>a.reduce((s,x)=>s+x[key],0), inMonth=v=>v&&v.slice(0,7)===month;
  const net=(rows,dateKey,predicate=()=>true)=>sum(rows.filter(x=>predicate(x)&&inMonth(x[dateKey])))-sum(rows.filter(x=>predicate(x)&&x[dateKey]&&inMonth(x.voidedOn)));
@@ -71,15 +131,28 @@ export function monthSummary(d,month,today){
  // O saldo anterior é uma fonte de recursos, não uma receita nova.
  const cutoff=month+'-01';
  const before=(rows,key)=>sum(rows.filter(x=>x[key]&&x[key]<cutoff&&x[key]<=today))-sum(rows.filter(x=>x[key]&&x.voidedOn&&x.voidedOn<cutoff&&x.voidedOn<=today));
- const openingCash=d.settings.openingBalance+before(d.receipts,'date')+before(d.otherIncome||[],'date')-before(d.expenses,'paidOn')-before(linkedFees,'date');
+ const openingConsolidated=d.settings.openingBalance+before(d.receipts,'date')+before(d.otherIncome||[],'date')-before(d.expenses,'paidOn')-before(linkedFees,'date');
+ const fundOpening=fundBalances(d,previousMonth(month)+'-31'<today?previousMonth(month)+'-31':today);
+ const openingCash=openingConsolidated-fundOpening.reserve-fundOpening.provision;
+ const monthEnd=month+'-31',asOf=monthEnd<today?monthEnd:today;
+ const fundBalance=fundBalances(d,asOf),fundToday=fundBalances(d,today);
+ const fundMonth=fundRows(d).filter(x=>inMonth(x.date)&&x.date<=today);
+ const fundDeposits=fundMonth.filter(x=>x.kind==='deposit').reduce((s,x)=>s+x.amount,0),fundReleases=fundMonth.filter(x=>x.kind==='release').reduce((s,x)=>s+x.amount,0);
+ const fundTransferNet=fundDeposits-fundReleases;
+ const previousPlan=fundPlan(d,previousMonth(month),today);
  const carryCategories=new Set(['salary','adobe','das','hosting','fixed','equipment']);
  const fixedFromMonth=Math.max(0,net(d.expenses,'paidOn',x=>carryCategories.has(x.category)));
  const priorCashUsed=Math.min(Math.max(0,openingCash),fixedFromMonth);
- const priorCashRemaining=openingCash-priorCashUsed;
- const currentMonthResult=income-out+priorCashUsed;
- const closingCash=openingCash+income-out;
+ const priorFundUsed=Math.min(Math.max(0,openingCash-priorCashUsed),fundDeposits);
+ const priorCashRemaining=openingCash-priorCashUsed-priorFundUsed;
+ const currentMonthResult=income-out-fundTransferNet+priorCashUsed+priorFundUsed;
+ const totalClosingCash=openingConsolidated+income-out;
+ const closingCash=openingCash+income-out-fundTransferNet;
+ const freeCashBalance=cashBalance-fundToday.reserve-fundToday.provision;
+ const freeAfterPending=closingCash-previousPlan.reserve.pending-previousPlan.provision.pending;
+ const freeAfterBills=closingCash-payable;
  const teamBudget=d.contracts.filter(x=>booked(x)&&inMonth(serviceDate(x))).reduce((s,x)=>s+sum(x.team,'rate'),0);
- return {openingCash,priorCashUsed,priorCashRemaining,currentMonthResult,closingCash,income,serviceIncome,otherIncome,sold,out,salary,operating,operatingExpenses,fees,netIncome,unknownFees,cashResult:income-out,operatingResult:income-operating,receivable,due,overdue,payable,totalPayable,reserve,provision,salaryGap,fixedGap,available:income-out-reserve-provision-salaryGap-fixedGap,cashBalance,teamBudget,byCategory:Object.fromEntries(Object.keys(categories).map(k=>[k,net(d.expenses,'paidOn',x=>x.category===k)+(k==='fees'?net(linkedFees,'date'):0)]))};
+ return {openingCash,openingConsolidated,priorCashUsed,priorFundUsed,priorCashRemaining,currentMonthResult,closingCash,totalClosingCash,freeCashBalance,freeAfterPending,freeAfterBills,fundBalance,fundToday,fundDeposits,fundReleases,fundTransferNet,previousPlan,income,serviceIncome,otherIncome,sold,out,salary,operating,operatingExpenses,fees,netIncome,unknownFees,cashResult:income-out,operatingResult:income-operating,receivable,due,overdue,payable,totalPayable,reserve,provision,salaryGap,fixedGap,available:income-out-reserve-provision-salaryGap-fixedGap,cashBalance,teamBudget,byCategory:Object.fromEntries(Object.keys(categories).map(k=>[k,net(d.expenses,'paidOn',x=>x.category===k)+(k==='fees'?net(linkedFees,'date'):0)]))};
 }
 export function occupiedDates(d,month){return Object.fromEntries(Object.entries(availabilityIndex(d)).filter(([day,status])=>day.startsWith(month+'-')&&status==='busy'));}
 export function teamConflict(d,c){const span=bookingInterval(c);if(!span||!booked(c))return [];return d.contracts.filter(x=>x.id!==c.id&&booked(x)&&overlap(span,bookingInterval(x))&&x.team.some(t=>c.team.some(u=>u.id===t.id)));}
@@ -124,7 +197,7 @@ export function syncTeamExpenses(d,uid,today){
  return d;
 }
 export function forecast(d,start,today,count=6){
- const base=new Date(start+'-01T00:00:00Z');let balance=monthSummary(d,today.slice(0,7),today).cashBalance;
+ const base=new Date(start+'-01T00:00:00Z');let balance=monthSummary(d,today.slice(0,7),today).freeCashBalance;
  return Array.from({length:count},(_,i)=>{const month=new Date(Date.UTC(base.getUTCFullYear(),base.getUTCMonth()+i,1)).toISOString().slice(0,7);
  const inMonth=v=>v&&v.slice(0,7)===month,receipts=d.contracts.filter(financiallyActive).flatMap(c=>activeInstallments(c).map(p=>({...p,remaining:p.amount-paidFor(d,c.id,p.id)}))).filter(p=>p.remaining>0&&(inMonth(p.due)||(i===0&&p.due<start+'-01')));
  const expenses=d.expenses.filter(x=>!x.paidOn&&!x.voidedOn&&(inMonth(x.due)||(i===0&&x.due<start+'-01')));
